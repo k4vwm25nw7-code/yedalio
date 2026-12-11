@@ -7,6 +7,7 @@ import { getSupabase } from './supabase';
 type AuthState = {
   loading: boolean;
   session: Session | null;
+  sessionVersion: number;
   // null while signed out, while roleLoading, or when the lookup failed.
   role: Role | null;
   roleLoading: boolean;
@@ -16,61 +17,70 @@ type AuthState = {
 
 const AuthContext = createContext<AuthState | null>(null);
 
-// A role lookup result, tagged with the user it was fetched for (role null = failed).
-type FetchedRole = { userId: string; role: Role | null };
+// The same account can sign out and back in while its old role lookup is pending.
+type SessionState = { session: Session | null; version: number };
+type FetchedRole = { version: number; role: Role | null };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
-  const [session, setSession] = useState<Session | null>(null);
+  const [{ session, version }, setSession] = useState<SessionState>({ session: null, version: 0 });
   const [fetchedRole, setFetchedRole] = useState<FetchedRole | null>(null);
-  // The user the provider currently belongs to; role results for anyone else are dropped.
-  const currentUser = useRef<string | null>(null);
+  const currentSession = useRef<SessionState>({ session: null, version: 0 });
+  const latestLookup = useRef(0);
   const userId = session?.user.id ?? null;
-  const current = fetchedRole && fetchedRole.userId === userId ? fetchedRole : null;
+  const current = userId && fetchedRole?.version === version ? fetchedRole : null;
+
+  const updateSession = useCallback((next: Session | null) => {
+    const previous = currentSession.current;
+    const changedUser = previous.session?.user.id !== next?.user.id;
+    const nextState = { session: next, version: previous.version + (changedUser ? 1 : 0) };
+    currentSession.current = nextState;
+    if (changedUser) setFetchedRole(null);
+    setSession(nextState);
+  }, []);
 
   useEffect(() => {
     const { data } = getSupabase().auth.onAuthStateChange((_event, next) => {
-      const nextUser = next?.user.id ?? null;
-      if (nextUser !== currentUser.current) {
-        currentUser.current = nextUser;
-        setFetchedRole(null);
-      }
-      setSession(next);
+      updateSession(next);
       setLoading(false);
     });
     return () => data.subscription.unsubscribe();
-  }, []);
+  }, [updateSession]);
 
-  const loadRole = useCallback(async (forUser: string) => {
+  const loadRole = useCallback(async (forUser: string, forVersion: number) => {
+    if (currentSession.current.version !== forVersion) return;
+    const lookup = ++latestLookup.current;
     let role: Role | null = null;
     try {
       role = await getMyRole(forUser);
     } catch {
       role = null;
     }
-    if (currentUser.current === forUser) setFetchedRole({ userId: forUser, role });
+    if (currentSession.current.version === forVersion && latestLookup.current === lookup) {
+      setFetchedRole({ version: forVersion, role });
+    }
   }, []);
 
   useEffect(() => {
-    if (userId) loadRole(userId);
-  }, [userId, loadRole]);
+    if (userId) loadRole(userId, version);
+  }, [userId, version, loadRole]);
 
   const refreshRole = useCallback(async () => {
-    if (userId) await loadRole(userId);
-  }, [userId, loadRole]);
+    if (userId) await loadRole(userId, version);
+  }, [userId, version, loadRole]);
 
   const signOut = useCallback(async () => {
-    currentUser.current = null;
-    setFetchedRole(null);
+    updateSession(null);
     // Local scope clears this device's session even when offline.
     await getSupabase().auth.signOut({ scope: 'local' });
-  }, []);
+  }, [updateSession]);
 
   return (
     <AuthContext.Provider
       value={{
         loading,
         session,
+        sessionVersion: version,
         role: current?.role ?? null,
         roleLoading: !!userId && !current,
         refreshRole,

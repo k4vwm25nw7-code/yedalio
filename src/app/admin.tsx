@@ -13,7 +13,7 @@ import type { Tutor, TutorStatus } from '@/lib/domain';
 const fetchAdminData = () => Promise.all([listPendingTutors(), listBookings({})]);
 
 export default function Admin() {
-  const { session, role, roleLoading, loading } = useAuth();
+  const { session, sessionVersion, role, roleLoading, loading } = useAuth();
   if (loading) return null;
   if (!session) return <SignInPrompt message="עמוד הניהול דורש התחברות." />;
   if (roleLoading) return <ActivityIndicator style={styles.loading} />;
@@ -24,9 +24,9 @@ export default function Admin() {
       </View>
     );
   }
-  // Mounted only while the current user is a confirmed admin and keyed by user,
+  // Mounted only while the current user is a confirmed admin and keyed by session,
   // so losing the role, signing out or switching accounts discards all admin data.
-  return <AdminPanel key={session.user.id} />;
+  return <AdminPanel key={sessionVersion} />;
 }
 
 function AdminPanel() {
