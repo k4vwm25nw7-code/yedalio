@@ -77,3 +77,7 @@ Screenshots (headless Chrome, 390x844 @2x) of browse, tutor profile, booking for
 ```bash
 node scripts/screenshots.mjs --url http://localhost:3000/yedalio/ [--out DIR]
 ```
+
+## Before launch
+
+- **Custom SMTP:** the built-in Supabase mailer only delivers to org team addresses and is rate-limited to a few emails per hour. It is enough for the pilot (Gilad is the only pilot user), but before real students and tutors sign in, configure a custom SMTP provider. This may cost money and needs Gilad's approval.

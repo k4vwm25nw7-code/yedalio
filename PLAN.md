@@ -2,7 +2,7 @@
 
 ## 1. Goal / non-goals
 **Goal:** Ship a Hebrew RTL, mobile-first Expo web PWA on GitHub Pages (`/yedalio/`) where anyone can browse admin-approved tutors, signed-in students can send booking requests, tutors accept/decline them, and the tutor's payment link/contact are revealed only after accept. All of this is enforced by Supabase RLS on the live project.
-**Non-goals:** native iOS/Android builds, in-app payment, chat, reviews, notifications/emails beyond the magic link, photo upload (photo is an optional https URL), editing email templates, student cancel flow, booking reschedule, i18n beyond Hebrew, pushing or merging (coordinator does that).
+**Non-goals:** native iOS/Android builds, in-app payment, chat, reviews, notifications/emails beyond the magic link, photo upload (photo is an optional https URL), editing email templates, student cancel flow, booking reschedule, i18n beyond Hebrew, pushing or merging (coordinator does that), custom SMTP (decided non-goal for the pilot: Gilad is the only pilot user; the built-in mailer is enough for him and a custom SMTP needs his approval later).
 
 ## 2. Acceptance criteria
 1. `npx tsc --noEmit` and `npx expo lint` exit 0.
