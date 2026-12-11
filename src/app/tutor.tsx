@@ -23,10 +23,31 @@ export default function TutorProfileScreen() {
   const userId = session?.user.id ?? null;
   // Keyed by user and tutor so a sign-out or account switch drops what the
   // previous viewer was allowed to see (e.g. their own pending profile).
-  return <TutorProfile key={`${userId ?? ''}:${id ?? ''}`} id={id} signedIn={!!userId} />;
+  return <TutorProfile key={`${userId ?? ''}:${id ?? ''}`} id={id} />;
 }
 
-function TutorProfile({ id, signedIn }: { id?: string; signedIn: boolean }) {
+// Only signed-in students can book; everyone else gets a sign-in link or an explanation.
+function BookingAction({ tutorId }: { tutorId: string }) {
+  const { session, role, roleLoading, loading } = useAuth();
+  if (loading || roleLoading) return null;
+  if (!session) {
+    return (
+      <Link href="/login" style={styles.cta}>
+        התחברו כדי לשלוח בקשה לשיעור
+      </Link>
+    );
+  }
+  if (role !== 'student') {
+    return <Text style={ui.muted}>שליחת בקשות לשיעור זמינה לחשבונות תלמיד בלבד.</Text>;
+  }
+  return (
+    <Link href={{ pathname: '/book', params: { id: tutorId } }} style={styles.cta}>
+      שליחת בקשה לשיעור
+    </Link>
+  );
+}
+
+function TutorProfile({ id }: { id?: string }) {
   const [tutor, setTutor] = useState<Tutor | null | undefined>(undefined);
 
   // Static HTML is rendered without query params, so the first client render
@@ -63,11 +84,7 @@ function TutorProfile({ id, signedIn }: { id?: string; signedIn: boolean }) {
         <Section title="אזורים" value={tutor.regions.join(', ')} />
         <Section title="אופן הלימוד" value={modeLabel(tutor)} />
         {tutor.status === 'approved' ? (
-          <Link
-            href={signedIn ? { pathname: '/book', params: { id: tutor.id } } : '/login'}
-            style={styles.cta}>
-            {signedIn ? 'שליחת בקשה לשיעור' : 'התחברו כדי לשלוח בקשה לשיעור'}
-          </Link>
+          <BookingAction tutorId={tutor.id} />
         ) : (
           <Text style={ui.muted}>הפרופיל ממתין לאישור מנהל ואינו מוצג לציבור.</Text>
         )}
