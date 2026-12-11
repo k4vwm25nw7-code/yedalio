@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Fails if the git index (tracked + staged files) contains:
+# Fails if tracked files contain, either in the working tree (including
+# unstaged edits) or in the index (staged content):
 #   - the service role key, db password or access token values (read from
 #     ~/.config/supabase-yedalio and $SUPABASE_ACCESS_TOKEN, never printed),
 #   - any Supabase personal access token (sbp_...),
@@ -23,6 +24,12 @@ jwt_role() {
   base64 -d <<<"$payload" 2>/dev/null | jq -r '.role // empty' 2>/dev/null || true
 }
 
+# git grep over both the tracked working tree and the index; for -l the file
+# list is deduplicated.
+grep_tracked() {
+  { git grep "$@" || true; git grep --cached "$@" || true; } | sort -u
+}
+
 # scan <repo dir>; prints offending files, returns 1 on a leak.
 scan() {
   local repo="$1" found=0 files values
@@ -39,7 +46,7 @@ scan() {
     printf '%s\n' "$SUPABASE_ACCESS_TOKEN" >>"$values"
   fi
   if [[ -s "$values" ]]; then
-    files="$(git grep --cached -I -l -F -f "$values" || true)"
+    files="$(grep_tracked -I -l -F -f "$values")"
     if [[ -n "$files" ]]; then
       echo "Secret value (service role key / db password / access token) found in:" >&2
       echo "$files" >&2
@@ -50,7 +57,7 @@ scan() {
   fi
   rm -f "$values"
 
-  files="$(git grep --cached -I -l -E "$PAT_PATTERN" || true)"
+  files="$(grep_tracked -I -l -E "$PAT_PATTERN")"
   if [[ -n "$files" ]]; then
     echo "Supabase access token (sbp_) found in:" >&2
     echo "$files" >&2
@@ -66,7 +73,7 @@ scan() {
       echo "service_role JWT found in: $file" >&2
       found=1
     fi
-  done < <(git grep --cached -I -o -E "$JWT_PATTERN" || true)
+  done < <(grep_tracked -I -o -E "$JWT_PATTERN")
 
   return "$found"
 }
@@ -81,12 +88,14 @@ self_test() {
   local header payload
   header="$(b64url '{"alg":"HS256","typ":"JWT"}')"
 
+  # expect <want exit> <label> <staged content> [worktree content]
   expect() {
     local want="$1" label="$2" content="$3" got=0
     rm -rf "$tmp/repo" && mkdir "$tmp/repo"
     git -C "$tmp/repo" init -q
     printf '%s\n' "$content" >"$tmp/repo/file.txt"
     git -C "$tmp/repo" add file.txt
+    if (( $# > 3 )); then printf '%s\n' "$4" >"$tmp/repo/file.txt"; fi
     (CONFIG_DIR="$tmp/config" SUPABASE_ACCESS_TOKEN='' scan "$tmp/repo") 2>/dev/null || got=1
     if [[ "$got" == "$want" ]]; then
       echo "ok   - $label"
@@ -103,6 +112,9 @@ self_test() {
   expect 0 "allows an anon JWT" "key = ${header}.${payload}.c2lnbmF0dXJl"
   expect 1 "detects a known secret value" "password = $(cat "$tmp/config/db-password")"
   expect 0 "allows a clean file" "nothing to see here"
+  local pat="token = sb""p_0123456789abcdef0123456789abcdef01234567"
+  expect 1 "detects a token in an unstaged edit to a tracked file" "nothing to see here" "$pat"
+  expect 1 "detects a staged token that the worktree no longer has" "$pat" "nothing to see here"
   return "$status"
 }
 
