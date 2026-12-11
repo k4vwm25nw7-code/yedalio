@@ -125,11 +125,26 @@ export async function createBooking(input: {
   );
 }
 
+const PAGE_SIZE = 1000;
+
+// Pages until an empty page, so a server row cap below PAGE_SIZE cannot truncate
+// the list; id breaks starts_at ties to keep the order stable across pages.
 export async function listBookings(filter: { studentId?: string; tutorId?: string }): Promise<Booking[]> {
-  let query = getSupabase().from('bookings').select(BOOKING_COLUMNS);
-  if (filter.studentId) query = query.eq('student_id', filter.studentId);
-  if (filter.tutorId) query = query.eq('tutor_id', filter.tutorId);
-  return check(await query.order('starts_at', { ascending: true }).returns<Booking[]>());
+  const all: Booking[] = [];
+  for (;;) {
+    let query = getSupabase().from('bookings').select(BOOKING_COLUMNS);
+    if (filter.studentId) query = query.eq('student_id', filter.studentId);
+    if (filter.tutorId) query = query.eq('tutor_id', filter.tutorId);
+    const page = check(
+      await query
+        .order('starts_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(all.length, all.length + PAGE_SIZE - 1)
+        .returns<Booking[]>(),
+    );
+    if (page.length === 0) return all;
+    all.push(...page);
+  }
 }
 
 export async function setBookingStatus(id: string, status: BookingStatus): Promise<void> {
