@@ -1,0 +1,100 @@
+This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
+
+## Project: Yedalio (ידעליו)
+
+Marketplace connecting Israeli students/parents with private tutors. Hebrew-first RTL, mobile-first web PWA served from GitHub Pages at `/yedalio/`.
+
+- **Stack:** Expo SDK 58 + expo-router, web target only (static export, `experiments.baseUrl: "/yedalio"`), `@supabase/supabase-js` against project `splafkvueovbfavyllfd`. Plain RN components + `StyleSheet`; no UI kit.
+- **Layout:** routes in `src/app/` (query params like `tutor?id=`, no dynamic segments); UI pieces in `src/components/`; `src/lib/domain.ts` is the only home for regions/levels/subjects, the payment host allow-list and pure rules (keep it import-free so `node --test` can load it); `src/lib/api.ts` holds every Supabase query; SQL in `supabase/migrations/NNNN_name.sql`.
+- **Language:** code, comments and commits in English; all UI copy in Hebrew.
+
+## Expo has changed — do not trust your training data
+
+Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:
+
+1. Read the major version of the `expo` package in `package.json`.
+2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
+3. For anything else, fetch https://docs.expo.dev/llms.txt — an index of all Expo docs with corrections to common LLM misconceptions. Follow its links to the specific page you need; never answer from memory.
+
+## Commands
+
+Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
+
+```bash
+npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
+npx expo start              # start the dev server
+npx expo lint               # lint
+npx tsc --noEmit            # typecheck
+npx expo-doctor             # diagnose dependency and config issues
+npx expo install --fix      # fix incompatible package versions
+```
+
+Project scripts (npm, no bun here):
+
+```bash
+npm test                 # unit tests (node --test, tests/unit/*.test.ts)
+npm run test:rls         # RLS tests against the LIVE project (needs key file + SUPABASE_ACCESS_TOKEN)
+npm run build:web        # expo export -p web, then dist/index.html -> dist/404.html
+npm run db:apply         # apply new supabase/migrations/*.sql via the Management API
+npm run seed             # idempotent: 9 approved demo tutors (no email sent)
+npm run check-secrets    # secret scan of the git index; also the pre-push hook
+bash scripts/check-secrets.sh --self-test
+node scripts/make-admin.mjs <email>
+node scripts/screenshots.mjs --url http://localhost:3000/yedalio/   # 5 PNGs to /workspace/apps/yedalio-screens/
+```
+
+Run lint and typecheck before declaring any task done.
+
+## Database and RLS rules
+
+- RLS is enabled on **every** table. A new table ships with RLS on, policies, and explicit column grants in the same migration.
+- `anon`/`authenticated` get `revoke all` first, then only the columns they need. Never grant update on `profiles.role`, `tutors.status`, `tutors.is_demo` or `bookings` columns other than `status`.
+- Roles and tutor status change only through `admin_set_role` / `admin_set_tutor_status` (security definer, `set search_path = ''`, checks `is_admin()`, execute revoked from `anon`).
+- Every `security definer` function sets `search_path = ''` and uses schema-qualified names.
+- Tutor payment link and contact live in `tutor_private`, readable only by the tutor, admins, and students with an accepted booking with that tutor.
+- Booking status moves only `requested -> accepted | declined`, by the booking's tutor or an admin (enforced by trigger and policy).
+- Never edit an applied migration; add a new numbered file and run `npm run db:apply`. Every policy change needs a matching case in `tests/rls/rls.test.mjs`.
+
+## Secrets
+
+- Only the Supabase URL and the **anon** key may appear in the repo (`src/lib/config.ts`).
+- The service role key, db password and `SUPABASE_ACCESS_TOKEN` live outside the repo (`~/.config/supabase-yedalio/`, env). Never print, log, echo or commit them; scripts read them at runtime and pass the token to curl without putting it in argv.
+- `npm install` sets `core.hooksPath=.githooks`, so `scripts/check-secrets.sh` runs before every push. Do not bypass it.
+- Test and screenshot users are throwaway (`test-*@example.com`) and must be deleted in `after()`/`finally`, even on failure. Use admin `createUser({ email_confirm: true })` and `generateLink` + `verifyOtp` so no email is sent.
+
+## Conventions
+
+- No new dependency without a stated reason; install with `npx expo install`.
+- No speculative features, unused code or commented-out code.
+- Static rendering runs in Node: no `window`/`localStorage` during render; fetch data in effects. The first client render must match the static HTML (query params are not known at build time).
+- Small focused commits on a feature branch. Do not push or merge; the coordinator does.
+
+## Definition of done
+
+All of these pass, and their output is reported:
+
+```bash
+npx tsc --noEmit && npx expo lint && npm test
+npm run test:rls
+npx expo export -p web           # or npm run build:web
+npm run check-secrets && bash scripts/check-secrets.sh --self-test
+```
+
+Plus, when relevant: migrations applied with `npm run db:apply` (a second run applies nothing), seed re-run, and screenshots regenerated.
+
+## Navigation & Routing
+
+- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
+- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
+- Docs: https://docs.expo.dev/router/introduction.md
+
+## Building with EAS
+
+Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
+Docs: https://docs.expo.dev/eas/index.md
+
+## Rules
+
+- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
+- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
+- Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
