@@ -36,17 +36,24 @@ async function bookingStatus(id) {
   return data.status;
 }
 
-let adm, studentA, studentB, tutor1, tutor2, tutor3, bookingId;
+// tutor4 stays pending but has valid private data, so only the admin check
+// can stop its approval.
+let adm, studentA, studentB, tutor1, tutor2, tutor3, tutor4, bookingId;
 
 before(async () => {
-  [adm, studentA, studentB, tutor1, tutor2, tutor3] = await makeUsers([
+  [adm, studentA, studentB, tutor1, tutor2, tutor3, tutor4] = await makeUsers([
     ['admin'],
     ['student'],
     ['student'],
     ['tutor'],
     ['tutor'],
     ['tutor'],
+    ['tutor'],
   ]);
+  const { error: pendingPrivateError } = await tutor4.client
+    .from('tutor_private')
+    .insert({ tutor_id: tutor4.id, ...PRIVATE });
+  assert.ifError(pendingPrivateError);
   for (const t of [tutor1, tutor3]) {
     const { error } = await t.client.from('tutor_private').insert({ tutor_id: t.id, ...PRIVATE });
     assert.ifError(error);
@@ -155,13 +162,18 @@ describe('privilege escalation', () => {
   });
 
   it('7e: non-admins cannot call the admin RPCs', async () => {
-    for (const client of [anon, studentA.client, tutor2.client]) {
-      const status = await client.rpc('admin_set_tutor_status', { p_tutor_id: tutor2.id, p_status: 'approved' });
-      assert.ok(status.error, 'admin_set_tutor_status should fail');
-      const role = await client.rpc('admin_set_role', { p_user_id: studentA.id, p_role: 'admin' });
-      assert.ok(role.error, 'admin_set_role should fail');
+    const anonStatus = await anon.rpc('admin_set_tutor_status', { p_tutor_id: tutor4.id, p_status: 'approved' });
+    assert.ok(anonStatus.error, 'anon admin_set_tutor_status should fail');
+    const anonRole = await anon.rpc('admin_set_role', { p_user_id: studentA.id, p_role: 'admin' });
+    assert.ok(anonRole.error, 'anon admin_set_role should fail');
+    // tutor4 has valid private data, so 42501 here can only come from is_admin().
+    for (const user of [studentA, tutor1, tutor4]) {
+      const status = await user.client.rpc('admin_set_tutor_status', { p_tutor_id: tutor4.id, p_status: 'approved' });
+      assert.equal(status.error?.code, '42501', 'admin_set_tutor_status should be admin only');
+      const role = await user.client.rpc('admin_set_role', { p_user_id: studentA.id, p_role: 'admin' });
+      assert.equal(role.error?.code, '42501', 'admin_set_role should be admin only');
     }
-    const { data } = await admin.from('tutors').select('status').eq('id', tutor2.id).single();
+    const { data } = await admin.from('tutors').select('status').eq('id', tutor4.id).single();
     assert.equal(data.status, 'pending');
   });
 });
