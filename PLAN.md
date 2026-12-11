@@ -1,77 +1,152 @@
-# Yedalio MVP — PLAN
+# Yedalio v2: tutor calendar booking (plan)
 
 ## 1. Goal / non-goals
-**Goal:** Ship a Hebrew RTL, mobile-first Expo web PWA on GitHub Pages (`/yedalio/`) where anyone can browse admin-approved tutors, signed-in students can send booking requests, tutors accept/decline them, and the tutor's payment link/contact are revealed only after accept. All of this is enforced by Supabase RLS on the live project.
-**Non-goals:** native iOS/Android builds, in-app payment, chat, reviews, notifications/emails beyond the magic link, photo upload (photo is an optional https URL), editing email templates, student cancel flow, booking reschedule, i18n beyond Hebrew, pushing or merging (coordinator does that), custom SMTP (decided non-goal for the pilot: Gilad is the only pilot user; the built-in mailer is enough for him and a custom SMTP needs his approval later).
+**Goal:** Tutors publish a real weekly calendar: hours, breaks, days off, lesson types and booking rules. Signed-in students book, cancel and reschedule an open slot themselves. The database makes double booking impossible, and every time is in Asia/Jerusalem.
+
+**Non-goals** (they need Gilad's money approval, so they go under "Before launch" in README):
+- WhatsApp/SMS reminders
+- in-app card payments
+- receipts
+- custom SMTP
+
+Also out of scope:
+- chat, notifications and emails
+- scheduled database jobs (pg_cron)
+- native builds
+- date libraries
+- per-student timezones: the UI always shows Israel time
+- editing or deleting reviews
+- pushing or merging
+
+**Design in short.**
+- **Migration and tutor rules:** Migration `0003_calendar.sql` turns on the `btree_gist` extension. The tutor's rules become new columns on `tutors`:
+  - `buffer_min`: 0–60.
+  - `horizon_days`: 1–60, default 30.
+  - `min_notice_hours`: 0–72, default 12.
+  - `cancel_window_hours`: 0–72, default 24.
+  - `auto_confirm`: default false.
+- **New tables:**
+  - `lesson_types`: name, `minutes` (30–180 in steps of 15), `price_ils`.
+  - `availability_rules`: weekday 0–6, plus `start_min`/`end_min` between 06:00 and 24:00 on a 15-minute grid. An exclusion constraint stops ranges on the same day from overlapping.
+  - `time_off`: `first_day` to `last_day`.
+  - Ranges start at 06:00 or later, so they never hit Israel's 02:00 clock change.
+- **Bookings and slots:**
+  - Bookings gain `lesson_type_id`, `ends_at` and `blocked tstzrange = [starts_at, ends_at + buffer)`.
+  - Statuses become `pending|confirmed|declined|cancelled`. v1 rows map requested→pending and accepted→confirmed, with `ends_at = starts_at + 60 min`.
+  - `EXCLUDE USING gist (tutor_id WITH =, blocked WITH &&) WHERE status IN ('pending','confirmed')` prevents overlapping bookings.
+  - A slot can start every 15 minutes inside a range and must end by the end of that range.
+- **Price filter:** a trigger keeps `tutors.price_ils` equal to the cheapest lesson type, so the v1 price filter keeps working.
+- **Writes only through RPCs:** students never write to `bookings` directly; insert and update are revoked from `anon`/`authenticated`. All writes go through security definer functions (`search_path=''`, execute revoked from `anon`):
+  - `book_slot(lesson_type, starts_at, note)`: checks the slot against `free_slots_at`, then inserts it as `pending`, or `confirmed` when `auto_confirm` is on.
+  - `set_booking_status(id, status)`: the tutor or an admin moves pending→confirmed or pending→declined. The tutor or an admin can always cancel a pending or confirmed booking. The student can cancel only while `now() < starts_at - cancel_window`.
+  - `reschedule_booking(id, starts_at)`: cancels and rebooks in one transaction.
+  - `tutor_busy(tutor, from, to)`: returns only the blocked time ranges, never who booked them.
+  - `tutors_available_on(day)`: returns the IDs of approved tutors with at least one free slot that day.
+- **Slot generation:**
+  - `free_slots_at(tutor, lesson_type, day, now)` is the server's only slot generator. Only `service_role` may call it directly; the RPCs pass it `now()`.
+  - The client runs the same algorithm (`computeSlots` in `domain.ts`), so the date strip can show which days have slots from one fetch instead of one call per day.
+  - A live parity test checks that the two versions give the same slots.
 
 ## 2. Acceptance criteria
-1. `npx tsc --noEmit` and `npx expo lint` exit 0.
-2. `npm test` passes (node --test). It covers filter logic (region, level, subject, online/in-person, max price), future-date check, note length (1–500), payment URL allow-list (https + PayBox/Bit hosts, rejects http and lookalike hosts), and the transition table (requested→accepted/declined only).
-3. `npx expo export -p web` (via `npm run build:web`) succeeds. `dist/` has one HTML file per route plus `404.html`, `manifest.webmanifest`, icons, and every asset URL is prefixed with `/yedalio/`.
-4. The served `<html>` has `dir="rtl" lang="he"`, a theme-color meta, an apple-touch-icon and a manifest link (checked with grep on `dist/index.html`).
-5. `scripts/db-apply.sh` applies all migrations to live and records rows in `supabase_migrations.schema_migrations`. Re-running it applies nothing and exits 0.
-6. `node scripts/seed-demo.mjs` run twice leaves exactly 9 approved tutors with `is_demo=true`, names ending in " (דמו)", covering all 8 regions and 4 levels, and sends no email.
-7. `npm run test:rls` passes against live and asserts:
-   a. RLS is enabled on every public table (query `pg_tables.rowsecurity`).
-   b. Anon sees only approved tutors. A pending tutor is not visible to anon or to another student. It is visible to itself and to admin.
-   c. Anon and students cannot read `tutor_private` or `profiles` of others.
-   d. A tutor cannot set its own `status='approved'` or `is_demo` (column privilege error). A user cannot set its own `role` (tutor→admin, student→admin).
-   e. A non-admin calling `admin_set_tutor_status` or `admin_set_role` gets an error.
-   f. Bookings are invisible to a second student and to a second tutor.
-   g. A student cannot insert a booking for another student_id, for a pending tutor, or with a past date.
-   h. A student cannot accept their own booking. The tutor cannot move accepted→declined or requested→cancelled. A third party cannot update the booking.
-   i. Before accept, the student gets 0 `tutor_private` rows for the tutor. After the tutor accepts, the student gets the payment_url and contact.
-   j. An insert with `payment_url='http://…'` fails the DB check.
-   k. A `profiles` row (role student) exists right after admin.createUser.
-   l. Admin can approve a pending tutor via RPC and sees all bookings.
-   m. Every throwaway user is deleted in `after()`, even when a test fails.
-8. `npm run check-secrets` exits 0 on the repo and exits non-zero on a temp file containing an `sbp_` string or a service_role JWT (self-test). It is installed as the pre-push hook by `npm install` (`prepare`).
-9. `node scripts/screenshots.mjs --url http://localhost:3000/yedalio/` writes 5 PNGs at 780x1688 to `/workspace/apps/yedalio-screens/`: browse (filters visible), tutor profile, booking form, tutor dashboard with a request, and admin pending list.
-10. `.github/workflows/deploy.yml` builds and deploys with upload-pages-artifact + deploy-pages on push to main (checked by reading the file).
-11. `git grep` finds no scaffold demo files, and the only key in source is the anon key.
+1. `npx tsc --noEmit`, `npx expo lint` and `npm test` exit 0.
+2. Unit tests in `domain.test.ts`:
+   - `computeSlots`: several ranges with a break, the 15-minute grid, a lesson too long to fit before the range ends, the buffer after an existing booking, a day off, the horizon limit, minimum notice, and a cancelled booking freeing its slot.
+   - DST: on 26 Mar 2027 and 31 Oct 2027, a 16:00 Jerusalem slot maps to the correct UTC time before and after the change (13:00Z vs 14:00Z, reversed in October).
+   - `zonedToUtc`/`jerusalemParts` round-trips.
+   - `canStudentCancel` one minute either side of the window edge.
+   - `canReview`: true for a confirmed lesson that has ended; false for pending, cancelled, future, or already reviewed.
+   - `averageRating` and the new status-transition table.
+3. `npm run db:apply` applies `0003`. A second run applies nothing.
+4. `npm run test:rls` passes against the live project and checks:
+   a. RLS is on for every public table, including `lesson_types`, `availability_rules`, `time_off` and `reviews`.
+   b. Anon can read rules, lesson types and reviews only for approved tutors.
+   c. Tutor B cannot insert, update or delete tutor A's rules, lesson types, days off or settings columns. A student cannot write any of them.
+   d. A direct insert or update on `bookings` by `authenticated` fails with a privilege error.
+   e. Concurrency: 10 parallel `book_slot` calls from 2 students on the same slot (`Promise.all`) give exactly 1 success and exactly 1 row. The rest fail with 23P01 or "not available". An overlapping slot that starts 15 minutes later is rejected, and so is a slot that starts inside the previous booking's buffer.
+   f. `book_slot` is rejected outside weekly hours, on a day off, off the 15-minute grid, beyond the horizon, inside minimum notice, for a pending tutor, when called by a tutor, and for the caller's own tutor profile.
+   g. With manual confirm the booking is `pending`; with `auto_confirm` it is `confirmed`. Only the tutor or an admin can confirm or decline.
+   h. Cancellation window:
+      - A student's cancel fails inside the window and succeeds outside it.
+      - The tutor's cancel succeeds inside it.
+      - A cancelled slot can be booked again.
+      - `reschedule_booking` is atomic: if the new slot is taken, the old booking stays active.
+   i. `tutor_private`: 0 rows while the booking is pending, visible once it is confirmed, 0 rows again after decline or cancel.
+   j. Reviews:
+      - Insert fails with no booking, with a future confirmed booking, and with a cancelled past booking.
+      - Insert succeeds with a confirmed past booking (the fixture is inserted as `service_role`).
+      - A second review fails on the unique constraint, and ratings 0 and 6 fail.
+      - Anon can read reviews but not the `student_id` column.
+   k. `tutors_available_on` returns the tutor on a day with a free slot, and not on a fully booked day or a day off.
+   l. Parity: `free_slots_at` (called as service role with a fixed `now`) matches `computeSlots` on the same fixture, on normal days and on the DST days from criterion 2.
+   m. Every v1 test still passes, updated to the new statuses. Every throwaway user is deleted in `after()`. Demo tutors are never touched.
+5. `npm run seed` run twice leaves 9 demo tutors with the same row counts after the second run. Each has:
+   - 2–3 lesson types (45/60/90 minutes, priced in ₪);
+   - Sun–Thu afternoon/evening hours with a break;
+   - Friday mornings, for some tutors.
+6. `npm run build:web` succeeds, and `dist/tutor.html` and `dist/availability.html` exist. Opening `/yedalio/tutor?id=<demo id>` directly on GitHub Pages shows the tutor. The copy-link button copies `https://…/yedalio/tutor?id=…`.
+7. `npm run check-secrets` and `bash scripts/check-secrets.sh --self-test` pass.
+8. Screenshots at 390x844 are built from fixtures, so no test data appears on the live site. Output in `/workspace/apps/yedalio-screens/`:
+   - `v2-tutor-slots.png`: date strip and slots
+   - `v2-booking-confirm.png`
+   - `v2-tutor-week.png`
+   - `v2-availability.png`
+   - `v2-search-date.png`
 
 ## 3. Files
-- **Delete:** `src/app/explore.tsx`, `src/components/*` (app-tabs*, animated-icon*, web-badge, hint-row, external-link, themed-*, ui/collapsible), `src/hooks/*`, `src/constants/theme.ts`, `src/global.css`, `scripts/reset-project.js`, unused images in `assets/images` (react-logo*, expo-*, logo-glow, tutorial-web, tabIcons). Remove the deps used only by demo code (`@expo/ui`, `expo-glass-effect`, `expo-symbols`, `expo-device`, `expo-web-browser`).
-- **Add:** `@supabase/supabase-js` (via `npx expo install`; required by spec). No other dependency: screenshots use raw CDP over Node 24's built-in WebSocket.
-- `app.json`: name "Yedalio", slug/scheme `yedalio`, `web.output: "static"`, `experiments.baseUrl: "/yedalio"`, theme color, web favicon. Remove the splash plugin config that belongs to the demo.
-- `package.json`: name `yedalio`. Scripts: `build:web` (export, then copy index.html→404.html), `test` (`node --test tests/unit/`), `test:rls`, `check-secrets`, `db:apply`, `seed`, `prepare` (`git config core.hooksPath .githooks`).
-- `src/app/+html.tsx`: `<html dir="rtl" lang="he">`, viewport, theme-color, manifest and apple-touch-icon links (base-path aware).
-- `src/app/_layout.tsx`: Stack with a Hebrew header (login/logout and role-based links). Wraps an `AuthProvider`.
-- Routes: `index.tsx` (browse + filters), `tutor.tsx` (`?id=`), `book.tsx` (`?id=`), `login.tsx` (magic link; shows "שלחנו לך קישור התחברות למייל"), `become-tutor.tsx` (create/edit tutor + private data; shows pending notice), `dashboard.tsx` (tutor: status + requests, accept/decline), `my-bookings.tsx` (student: status; shows payment link and contact when accepted), `admin.tsx` (pending tutors approve/reject, all bookings). Query params are used instead of `[id]` so the static export needs no generateStaticParams.
-- `src/lib/domain.ts`: the single import-free source of truth for REGIONS, LEVELS, SUBJECTS, PAYMENT_HOSTS, `filterTutors`, `validateBooking`, `validatePaymentUrl`, `canTransition`. Being import-free lets node strip types and test it directly.
-- `src/lib/supabase.ts`: client with anon key and `detectSessionInUrl: true`, guarded against `window` being undefined during static render. `src/lib/auth.tsx`: session + profile role context. `src/lib/api.ts`: typed queries/RPC calls.
-- `src/components/` (new, small): `Chip.tsx`, `Button.tsx`, `Field.tsx`, `TutorCard.tsx`. Use StyleSheet only.
-- `public/manifest.webmanifest`, `public/icon-192.png`, `public/icon-512.png`, `public/apple-touch-icon.png` (generated from `assets/images/icon.png`).
-- `supabase/migrations/0001_init.sql`:
-  - Tables: profiles(id→auth.users, role, full_name), tutors(id→profiles, display_name, photo_url, bio, subjects[], levels[], regions[], online, in_person, price_ils>0, status pending/approved/rejected, is_demo), tutor_private(tutor_id, payment_url CHECK `^https://`, phone, email), bookings(id, student_id, tutor_id, starts_at, note CHECK len 1–500, status CHECK, created_at).
-  - RLS on all tables. Helper `is_admin()` (security definer, `search_path=''`).
-  - Column grants: revoke all from anon/authenticated, then grant only the needed columns. `tutors` update excludes status/is_demo; `profiles` update only full_name; `bookings` update only status.
-  - Trigger: force `status='pending'` and `is_demo=false` on tutor insert by non-admins.
-  - Booking trigger: `starts_at>now()` on insert, and on update allow only requested→accepted/declined by the tutor or an admin.
-  - `handle_new_user` trigger. `admin_set_tutor_status` and `admin_set_role` RPCs (security definer, `search_path=''`, check is_admin; execute revoked from anon).
-- `scripts/db-apply.sh` (curl + jq; token never echoed), `scripts/seed-demo.mjs`, `scripts/make-admin.mjs`, `scripts/check-secrets.sh`, `.githooks/pre-push`, `scripts/screenshots.mjs`, `tests/helpers.mjs` (admin client from the key file, `makeUser(role)` via generateLink→verifyOtp, cleanup registry).
-- `.github/workflows/deploy.yml`. `.gitignore`: add `.env*`, keep `dist/`. `AGENTS.md`: add stack, commands, RLS rules, secrets rule, conventions. `CLAUDE.md` stays `@AGENTS.md`. `README.md` rewritten.
+- `supabase/migrations/0003_calendar.sql`: everything in the design above, plus:
+  - A new `reviews` table: `id`, `tutor_id`, `student_id`, `rating` 1–5, `body` up to 300 characters, `created_at`, and `unique(tutor_id, student_id)`. Insert requires a confirmed booking with `ends_at < now()`. Select grants leave out `student_id`. No update or delete.
+  - The `tutor_private` policy checks `status='confirmed'`. `note` becomes 0–500 characters.
+  - `bookings_guard` gets the new transitions, and lets `service_role` insert past rows (test fixtures only).
+  - New tables follow the revoke-all-then-grant-columns pattern. `tutors.price_ils` is removed from the insert and update grants.
+- `src/lib/domain.ts`:
+  - Updated: `BookingStatus` and `TRANSITIONS`.
+  - Added: `zonedToUtc`, `jerusalemParts`, `computeSlots`, `canStudentCancel`, `canReview`, `averageRating`, `tutorShareUrl`, and the settings limits.
+  - Removed: `parseDateTime` and the date check in `validateBooking`. The note check stays.
+- `src/lib/api.ts`:
+  - Added: create/read/update/delete for availability, lesson types, days off and settings; `getBusy`, `bookSlot`, `rescheduleBooking`, `availableOn`, `listReviews`, `addReview`.
+  - Changed: `setBookingStatus` now calls the RPC. `listApprovedTutors` takes optional `ids`.
+  - Removed: the `createBooking` insert.
+- Routes:
+  - `src/app/tutor.tsx`: lesson types, `SlotPicker`, reviews with the average, and a copy-link button using `navigator.clipboard` (no new dependency).
+  - `src/app/book.tsx`: confirm screen for `?type=&start=[&reschedule=]`, with an optional note and a success state.
+  - `src/app/availability.tsx` (new): weekly hours, days off, lesson types, rules.
+  - `src/app/dashboard.tsx`: day/week calendar with confirm, decline, cancel and reschedule.
+  - `src/app/my-bookings.tsx`: upcoming and past lessons; cancel (disabled with the reason when inside the window), reschedule, and the review form.
+  - `src/app/index.tsx`: date chips as a filter.
+  - `src/app/become-tutor.tsx`: price field removed; links to availability.
+  - `AppHeader.tsx`: link to availability for tutors.
+- Components:
+  - New: `SlotPicker.tsx` (date strip and slot grid, reused for rescheduling), `WeekCalendar.tsx`, `ReviewList.tsx`.
+  - `BookingCard.tsx`: new statuses and actions.
+- `scripts/seed-demo.mjs`: for `is_demo` tutors only, upserts settings and replaces their lesson types and hours.
+- `scripts/screenshots.mjs`: v2 fixtures for the tables and `rpc/*` calls (slots generated relative to now), and the 5 `v2-*` shots.
+- Tests:
+  - `tests/unit/domain.test.ts` and `tests/rls/rls.test.mjs` cover criteria 2 and 4.
+  - `tests/helpers.mjs` gains `makeApprovedTutor({ rules, settings })`.
+- Docs:
+  - `AGENTS.md`: the booking rules become "writes only via RPC; pending→confirmed|declined; cancellation window; exclusion constraint".
+  - `README.md`: the v2 flow, and the non-goals under "Before launch".
+  - `PLAN.md`: replaced by this plan.
 
-## 4. Tests
-- `tests/unit/domain.test.ts`: filters (each dimension plus combined), booking validation (past/now/future, empty or 501-char note), payment URL (valid PayBox/Bit hosts; http, `evilpaybox.com`, `bit.co.il.evil.com` rejected), transitions table.
-- `tests/rls/rls.test.mjs`: criteria 7a–7m, using node --test with `after()` cleanup.
-- `scripts/check-secrets.sh --self-test` (criterion 8).
+## 4. Tests to add
+- **Unit:** criterion 2, with `now` passed in and fixed DST dates, so results don't depend on the current date.
+- **Live:** criteria 4a–4m in new `describe` blocks: `availability`, `book_slot`, `concurrency`, `cancel/reschedule`, `reveal`, `reviews`, `search`, `parity`. For the parity check, `test:rls` imports `domain.ts` directly (Node strips the types).
 
 ## 5. Verify
 ```bash
 npx tsc --noEmit && npx expo lint && npm test
-npm run db:apply && npm run db:apply           # 2nd run: "nothing to apply"
-npm run seed && npm run seed                   # idempotent, 9 demo tutors
+npm run db:apply && npm run db:apply          # 2nd: nothing to apply
+npm run seed && npm run seed                  # idempotent
 npm run test:rls
-npm run build:web && grep -E 'dir="rtl"|apple-touch-icon|manifest|/yedalio/_expo' dist/index.html && ls dist/404.html dist/tutor.html
+npm run build:web && ls dist/tutor.html dist/availability.html dist/404.html
 npm run check-secrets && bash scripts/check-secrets.sh --self-test
-npx serve dist -l 3000 &   # serve so /yedalio/ maps to dist (copy to tmp/yedalio/ and serve tmp)
-node scripts/screenshots.mjs --url http://localhost:3000/yedalio/ && ls /workspace/apps/yedalio-screens/*.png | wc -l   # 5
+mkdir -p /tmp/site && rm -rf /tmp/site/yedalio && cp -r dist /tmp/site/yedalio && (npx serve /tmp/site -l 3000 &)
+node scripts/screenshots.mjs --url http://localhost:3000/yedalio/ && ls /workspace/apps/yedalio-screens/v2-*.png   # 5 files
 ```
 
 ## 6. Risks / open questions
-- **Magic link and hash routing:** the default implicit flow returns `#access_token` to the site root. If expo-router strips the hash before supabase-js reads it, call `getSession()` in the root layout before the router mounts. Verify once manually; the automated tests cannot cover email.
-- **Static render:** the supabase client must not touch `localStorage` during export, so create it lazily on the client.
-- **Payment host list** (`payboxapp.com`, `*.payboxapp.com`, `bitpay.co.il`, `*.bit.co.il`, `bit.co.il`) is my best guess. Gilad should confirm the real shapes of shared PayBox/Bit links; the list lives only in `domain.ts`.
-- **Tutor dashboard:** the tutor sees the date and note but not the student's contact. The student initiates contact after accept, per spec. Say so if Gilad wants otherwise.
-- **`npx serve` dependency:** `npx serve` is downloaded ad hoc, not added as a dependency. If it is unavailable, use a 20-line Node static server inside screenshots.mjs.
+- **Live v1 bookings:** if two requested or accepted v1 rows overlap for the same tutor, adding the exclusion constraint rolls back the whole migration. Before applying, count them with a read-only query. If any exist, the migration marks the older one `cancelled`.
+- **Slot logic exists twice (TypeScript and SQL):** only criterion 4l catches drift between them. Limiting rules to whole 15-minute steps from 06:00 keeps both simple.
+- **`tutor_busy` shows when a tutor is busy,** never who booked. Calmark shows the same. If Gilad objects, the UI would need one free-slots RPC call per day instead.
+- **Reviews show as "תלמיד/ה" with no name,** because other users' profiles stay private. Gilad decides whether names should show.
+- **`tutors_available_on` loops over every approved tutor in SQL.** That is fine for the pilot (about 10 tutors); at scale it needs a cache.
