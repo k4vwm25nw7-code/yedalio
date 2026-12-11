@@ -6,6 +6,7 @@ import { SignInPrompt } from '@/components/SignInPrompt';
 import { ui } from '@/components/theme';
 import { listBookings, listTutorPrivate, type Booking, type TutorPrivate } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { normalizePaymentUrl } from '@/lib/domain';
 
 export default function MyBookings() {
   const { session, loading } = useAuth();
@@ -44,14 +45,19 @@ function StudentBookings({ userId }: { userId: string }) {
         {bookings?.length === 0 ? <Text style={ui.muted}>עדיין לא שלחת בקשות.</Text> : null}
         {bookings?.map((b) => {
           const contact = b.status === 'accepted' ? contacts[b.tutor_id] : undefined;
+          // Stored links can bypass the form, so only render allow-listed hosts.
+          const payment = contact ? normalizePaymentUrl(contact.payment_url) : null;
+          const paymentUrl = payment && 'url' in payment ? payment.url : null;
           return (
             <BookingCard key={b.id} booking={b}>
               {contact ? (
                 <View style={styles.contact}>
                   <Text style={ui.text}>תשלום וקשר עם המורה:</Text>
-                  <Text style={ui.link} onPress={() => Linking.openURL(contact.payment_url)}>
-                    לתשלום ב-PayBox / Bit
-                  </Text>
+                  {paymentUrl ? (
+                    <Text style={ui.link} onPress={() => Linking.openURL(paymentUrl)}>
+                      לתשלום ב-PayBox / Bit
+                    </Text>
+                  ) : null}
                   {contact.phone ? (
                     <Text style={ui.link} onPress={() => Linking.openURL(`tel:${contact.phone}`)}>
                       {contact.phone}
