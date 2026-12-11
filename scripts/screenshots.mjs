@@ -2,7 +2,10 @@
 // over raw CDP (Node's built-in WebSocket). Signed-in screens use throwaway
 // users (never approved) whose sessions are injected only into trusted
 // origins. Chrome and the users are cleaned up on completion or interruption.
-// Browser REST reads use real demo tutors and local dashboard/admin fixtures.
+// Browser REST and RPC calls are answered locally: real demo tutors with their
+// real lesson types and hours, plus fixtures (bookings, busy ranges, reviews,
+// the screenshot tutor's calendar) generated relative to now. Nothing is
+// written to the live database except the throwaway users.
 //
 // Usage: node scripts/screenshots.mjs [--url http://localhost:3000/yedalio/] [--out DIR]
 import { Buffer } from 'node:buffer';
@@ -13,6 +16,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
+
+import { addDays, computeSlots, jerusalemDay, weekdayOf, WEEKDAYS, zonedToUtc } from '../src/lib/domain.ts';
 
 import { adminClient, anonClient, signInAs, SUPABASE_URL } from './lib/supabase-admin.mjs';
 
@@ -195,7 +200,33 @@ async function navigate(cdp, path) {
   if (errorText) throw new Error('Chrome could not navigate to the screenshot page');
 }
 
-async function shoot(cdp, name, { path, session, waitFor }) {
+// Taps the center of the innermost element whose text starts with `text`
+// (a real pointer event, like a finger).
+async function tap(cdp, text) {
+  const point = await cdp.eval(`(() => {
+    const all = [...document.querySelectorAll('body *')].filter((el) => el.textContent.trim().startsWith(${JSON.stringify(text)}));
+    const el = all.find((e) => ![...e.children].some((c) => all.includes(c)));
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  if (!point) throw new Error(`Nothing to tap: ${text}`);
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+  }
+}
+
+async function scrollTo(cdp, text) {
+  const found = await cdp.eval(`(() => {
+    const el = [...document.querySelectorAll('body *')].find((e) => e.textContent.trim() === ${JSON.stringify(text)} && e.children.length === 0);
+    el?.scrollIntoView({ block: 'start' });
+    return !!el;
+  })()`);
+  if (!found) throw new Error(`Nothing to scroll to: ${text}`);
+}
+
+// before: optional async step after waitFor (tap, scroll), then waitAfter.
+async function shoot(cdp, name, { path, session, waitFor, before, waitAfter = [] }) {
   await navigate(cdp, '');
   await waitForText(cdp, ['ידעליו']);
   // The origin check runs in the same evaluation as the write, so a redirect
@@ -209,6 +240,10 @@ async function shoot(cdp, name, { path, session, waitFor }) {
   if (!injected) throw new Error('Page left the trusted origin; session not injected');
   await navigate(cdp, path);
   await waitForText(cdp, waitFor);
+  if (before) {
+    await before();
+    await waitForText(cdp, waitAfter);
+  }
   await sleep(500, undefined, { signal });
   const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
   const file = join(args.out, `${name}.png`);
@@ -220,6 +255,7 @@ async function shoot(cdp, name, { path, session, waitFor }) {
 const PENDING_NAME = 'אורי גולן';
 const FIXTURE_TUTOR_NAME = 'מורה לצילום מסך';
 const FIXTURE_NOTE = 'היי, אשמח לשיעור הכנה לבגרות 5 יחידות במתמטיקה.';
+// Inserted for the throwaway tutor (only insertable columns).
 const TUTOR_FIELDS = {
   display_name: FIXTURE_TUTOR_NAME,
   photo_url: null,
@@ -229,36 +265,113 @@ const TUTOR_FIELDS = {
   regions: ['תל אביב', 'אונליין'],
   online: true,
   in_person: true,
-  price_ils: 150,
 };
-const pendingTutor = (id, name) => ({
-  ...TUTOR_FIELDS, id, display_name: name, status: 'pending', is_demo: false,
+const SETTINGS = { buffer_min: 15, horizon_days: 30, min_notice_hours: 12, cancel_window_hours: 24, auto_confirm: false };
+const fixtureTutor = (id, name, status) => ({
+  ...TUTOR_FIELDS, ...SETTINGS, id, display_name: name, price_ils: 120, status, is_demo: false,
 });
+const fixtureId = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const hm = (hhmm) => hhmm.split(':').map(Number).reduce((h, m) => h * 60 + m);
+const REVIEWS = [
+  { rating: 5, body: 'הסבירה סבלנית וברורה, הבת שלי עלתה ב-20 נקודות במבחן.' },
+  { rating: 5, body: 'שיעורים מסודרים ותמיד בזמן.' },
+  { rating: 4, body: 'עזרה מאוד לקראת הבגרות.' },
+];
+
+// Everything the browser may ask for. Times are relative to now, in Israel time.
+function buildFixtures(demos, demoCalendar, { tutor }) {
+  const now = new Date();
+  const today = jerusalemDay(now);
+  const weekStart = addDays(today, -weekdayOf(today));
+  const lessonTypes = [
+    { id: fixtureId(11), tutor_id: tutor.id, name: 'שיעור קצר', minutes: 45, price_ils: 100 },
+    { id: fixtureId(12), tutor_id: tutor.id, name: 'שיעור פרטי', minutes: 60, price_ils: 120 },
+    { id: fixtureId(13), tutor_id: tutor.id, name: 'שיעור כפול', minutes: 90, price_ils: 170 },
+  ];
+  const rules = [0, 1, 2, 3, 4]
+    .flatMap((weekday) => [[weekday, '16:00', '19:00'], [weekday, '19:30', '21:30']])
+    .concat([[5, '09:00', '13:00']])
+    .map(([weekday, from, to], i) => ({ id: fixtureId(100 + i), tutor_id: tutor.id, weekday, start_min: hm(from), end_min: hm(to) }));
+  const timeOff = [{ id: fixtureId(200), tutor_id: tutor.id, first_day: addDays(today, 21), last_day: addDays(today, 24) }];
+  // A week of lessons for the dashboard and admin; only future ones may still be pending.
+  const week = [[0, '16:00', 1], [0, '19:30', 2], [1, '17:00', 1], [2, '16:00', 0], [2, '18:00', 1], [3, '19:30', 2], [4, '16:30', 1], [5, '10:00', 1]];
+  const bookings = week.map(([offset, time, type], i) => {
+    const day = addDays(weekStart, offset);
+    const start = zonedToUtc(day, hm(time));
+    const lt = lessonTypes[type];
+    return {
+      id: fixtureId(300 + i),
+      student_id: fixtureId(400),
+      tutor_id: tutor.id,
+      lesson_type_id: lt.id,
+      starts_at: start.toISOString(),
+      ends_at: new Date(start.getTime() + lt.minutes * 60_000).toISOString(),
+      note: i === 0 ? FIXTURE_NOTE : '',
+      status: start > now && i % 3 === 1 ? 'pending' : 'confirmed',
+      created_at: now.toISOString(),
+      tutors: { display_name: FIXTURE_TUTOR_NAME, cancel_window_hours: SETTINGS.cancel_window_hours },
+      lesson_types: { name: lt.name },
+    };
+  });
+  // The demo tutor is busy at 17:00 most days, so the slot grid shows a gap.
+  const demo = demos[0];
+  const busy = Array.from({ length: 30 }, (_, i) => addDays(today, i))
+    .filter((_, i) => i % 3 !== 2)
+    .map((day) => {
+      const start = zonedToUtc(day, hm('17:00'));
+      return { busy_from: start.toISOString(), busy_to: new Date(start.getTime() + 75 * 60_000).toISOString() };
+    });
+  const firstType = demoCalendar.lessonTypes[0];
+  const searchDay = [1, 2, 3].map((i) => addDays(today, i)).find((day) => weekdayOf(day) <= 4);
+  const bookable = Array.from({ length: demo.horizon_days }, (_, i) => addDays(today, i))
+    .flatMap((day) =>
+      computeSlots({
+        day,
+        now,
+        lessonMinutes: firstType.minutes,
+        rules: demoCalendar.rules,
+        timeOff: [],
+        busy: busy.map((b) => ({ start: b.busy_from, end: b.busy_to })),
+        settings: demo,
+      }),
+    );
+  if (bookable.length === 0) throw new Error('The demo tutor has no free slots; run npm run seed');
+  return {
+    today,
+    demo,
+    demoCalendar,
+    dashboardTutor: fixtureTutor(tutor.id, FIXTURE_TUTOR_NAME, 'approved'),
+    pending: fixtureTutor(fixtureId(1), PENDING_NAME, 'pending'),
+    calendars: {
+      [demo.id]: { lesson_types: demoCalendar.lessonTypes, availability_rules: demoCalendar.rules, time_off: [] },
+      [tutor.id]: { lesson_types: lessonTypes, availability_rules: rules, time_off: timeOff },
+    },
+    reviews: REVIEWS.map((r, i) => ({ id: fixtureId(500 + i), ...r, created_at: new Date(now - (i + 1) * 9 * 86_400_000).toISOString() })),
+    bookings,
+    busy,
+    bookStart: bookable[0].toISOString(),
+    bookType: firstType,
+    // The first Sunday-Thursday after today (demo tutors work then), and the
+    // tutors free that day: every other demo.
+    searchDay,
+    availableOnSearchDay: demos.filter((_, i) => i % 2 === 0).map((d) => d.id),
+  };
+}
 
 // Only our throwaway users' role lookups can reach the live REST API.
-async function serveFixtures(cdp, demos, { adm, student, tutor }) {
+async function serveFixtures(cdp, demos, fx, { adm, student, tutor }) {
   const users = [adm.id, student.id, tutor.id].map((id) => `eq.${id}`);
-  const pending = pendingTutor('00000000-0000-4000-8000-000000000001', PENDING_NAME);
-  const dashboardTutor = pendingTutor(tutor.id, FIXTURE_TUTOR_NAME);
-  const booking = {
-    id: '00000000-0000-4000-8000-000000000002',
-    student_id: student.id,
-    tutor_id: tutor.id,
-    starts_at: new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString(),
-    note: FIXTURE_NOTE,
-    status: 'requested',
-    created_at: new Date().toISOString(),
-    tutors: { display_name: FIXTURE_TUTOR_NAME },
-  };
   const cors = [
     { name: 'Access-Control-Allow-Origin', value: ORIGIN },
     { name: 'Access-Control-Allow-Headers', value: '*' },
-    { name: 'Access-Control-Allow-Methods', value: 'GET, OPTIONS' },
+    { name: 'Access-Control-Allow-Methods', value: 'GET, POST, OPTIONS' },
   ];
+  const tutorsById = [...demos, fx.dashboardTutor];
   cdp.on('Fetch.requestPaused', async ({ requestId, request }) => {
     const { pathname, searchParams: params } = new URL(request.url);
     const id = params.get('id');
     const status = params.get('status');
+    const tutorFilter = params.get('tutor_id')?.replace(/^eq\./, '');
     const offset = Number(params.get('offset') ?? 0);
     let rows;
     if (request.method === 'OPTIONS') {
@@ -270,19 +383,33 @@ async function serveFixtures(cdp, demos, { adm, student, tutor }) {
         await cdp.send('Fetch.continueRequest', { requestId });
         return;
       }
-      if (pathname === '/rest/v1/tutors') {
-        if (id) rows = [...demos, dashboardTutor].filter((row) => id === `eq.${row.id}`);
-        else if (status === 'eq.pending') rows = [pending];
+      const table = pathname.replace('/rest/v1/', '');
+      if (table === 'tutors') {
+        if (id?.startsWith('eq.')) rows = tutorsById.filter((row) => id === `eq.${row.id}`);
+        else if (status === 'eq.pending') rows = [fx.pending];
         else if (status === 'eq.approved') {
+          const only = id?.startsWith('in.(') ? id.slice(4, -1).split(',') : null;
+          const list = only ? demos.filter((d) => only.includes(d.id)) : demos;
           // Emulate an API cap below the requested page size.
           const limit = Math.min(3, Number(params.get('limit') ?? 3));
-          rows = demos.slice(offset, offset + limit);
+          rows = list.slice(offset, offset + limit);
         }
       }
-      if (pathname === '/rest/v1/bookings') {
-        const tutorFilter = params.get('tutor_id');
-        rows = offset === 0 && (!tutorFilter || tutorFilter === `eq.${tutor.id}`) ? [booking] : [];
+      if (['lesson_types', 'availability_rules', 'time_off'].includes(table)) {
+        if (tutorFilter) rows = fx.calendars[tutorFilter]?.[table] ?? [];
+        else if (table === 'lesson_types' && id?.startsWith('eq.')) {
+          rows = Object.values(fx.calendars).flatMap((c) => c.lesson_types).filter((t) => id === `eq.${t.id}`);
+        }
       }
+      if (table === 'reviews' && tutorFilter) rows = tutorFilter === fx.demo.id ? fx.reviews : [];
+      if (table === 'bookings') {
+        rows = offset === 0 && (!tutorFilter || tutorFilter === tutor.id) && !params.get('student_id') ? fx.bookings : [];
+      }
+    }
+    if (request.method === 'POST') {
+      if (pathname === '/rest/v1/rpc/tutor_busy') rows = fx.busy;
+      if (pathname === '/rest/v1/rpc/tutors_available_on') rows = fx.availableOnSearchDay;
+      if (pathname === '/rest/v1/rpc/my_reviewed_tutors') rows = [];
     }
     if (!rows) {
       await cdp.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
@@ -414,9 +541,13 @@ try {
   console.log(`Removed ${leftovers.length} leftover screenshot users`);
   signal.throwIfAborted();
   mkdirSync(args.out, { recursive: true });
-  const { data: demos, error: demoError } = await anonClient()
+  const anon = anonClient();
+  const { data: demos, error: demoError } = await anon
     .from('tutors')
-    .select('id, display_name, photo_url, bio, subjects, levels, regions, online, in_person, price_ils, status, is_demo')
+    .select(
+      'id, display_name, photo_url, bio, subjects, levels, regions, online, in_person, price_ils, status, is_demo, ' +
+        'buffer_min, horizon_days, min_notice_hours, cancel_window_hours, auto_confirm',
+    )
     .eq('is_demo', true)
     .eq('status', 'approved')
     .order('created_at', { ascending: false })
@@ -424,6 +555,12 @@ try {
   if (demoError) throw new Error('Could not load real demo tutors');
   if (demos.length !== 9) throw new Error(`Expected 9 approved demo tutors, got ${demos.length}`);
   const [demo] = demos;
+  const [types, hours] = await Promise.all([
+    anon.from('lesson_types').select('id, tutor_id, name, minutes, price_ils').eq('tutor_id', demo.id).order('minutes'),
+    anon.from('availability_rules').select('id, tutor_id, weekday, start_min, end_min').eq('tutor_id', demo.id).order('weekday').order('start_min'),
+  ]);
+  if (types.error || hours.error || !types.data.length) throw new Error('Could not load the demo calendar; run npm run seed');
+  const demoCalendar = { lessonTypes: types.data, rules: hours.data };
 
   signal.throwIfAborted();
   chrome = launchChrome();
@@ -440,18 +577,45 @@ try {
     mobile: true,
   });
 
-  await serveFixtures(cdp, demos, users);
+  const fx = buildFixtures(demos, demoCalendar, users);
+  await serveFixtures(cdp, demos, fx, users);
+  // The chip label as rendered by the browse screen.
+  const [, searchMonth, searchDate] = fx.searchDay.split('-').map(Number);
+  const searchLabel =
+    fx.searchDay === addDays(fx.today, 1)
+      ? `מחר ${searchDate}/${searchMonth}`
+      : `יום ${WEEKDAYS[weekdayOf(fx.searchDay)]} ${searchDate}/${searchMonth}`;
   await shoot(cdp, '1-browse', { path: '', waitFor: ['נמצאו 9 מורים', ...demos.map((row) => row.display_name)] });
-  await shoot(cdp, '2-tutor-profile', { path: `tutor?id=${demo.id}`, waitFor: [demo.display_name, '₪'] });
-  await shoot(cdp, '3-booking-form', {
-    path: `book?id=${demo.id}`,
-    session: student.session,
-    waitFor: [`עם ${demo.display_name}`],
+  await shoot(cdp, '2-tutor-profile', { path: `tutor?id=${demo.id}`, waitFor: [demo.display_name, '₪', 'ביקורות'] });
+  await shoot(cdp, 'v2-tutor-slots', {
+    path: `tutor?id=${demo.id}`,
+    waitFor: [demo.display_name, 'בחירת מועד', 'שעון ישראל'],
+    before: () => scrollTo(cdp, 'בחירת מועד'),
   });
-  await shoot(cdp, '4-tutor-dashboard', {
+  await shoot(cdp, 'v2-booking-confirm', {
+    path: `book?type=${fx.bookType.id}&start=${encodeURIComponent(fx.bookStart)}`,
+    session: student.session,
+    waitFor: ['אישור הזמנה', demo.display_name, fx.bookType.name],
+  });
+  await shoot(cdp, 'v2-tutor-week', {
     path: 'dashboard',
     session: tutor.session,
-    waitFor: ['הפרופיל ממתין לאישור מנהל.', 'בקשות לשיעורים', FIXTURE_NOTE],
+    waitFor: ['לוח מורה', 'הפרופיל מאושר ומוצג בחיפוש.', 'שבוע'],
+    before: () => scrollTo(cdp, 'שבוע'),
+  });
+  await shoot(cdp, 'v2-availability', {
+    path: 'availability',
+    session: tutor.session,
+    waitFor: ['שעות פעילות שבועיות', '16:00–19:00', 'שיעור כפול', 'כללי הזמנה'],
+  });
+  await shoot(cdp, 'v2-search-date', {
+    path: '',
+    waitFor: ['נמצאו 9 מורים', searchLabel],
+    before: async () => {
+      await tap(cdp, searchLabel);
+      await scrollTo(cdp, 'פנוי בתאריך');
+    },
+    waitAfter: [`נמצאו ${fx.availableOnSearchDay.length} מורים`],
   });
   await shoot(cdp, '5-admin-pending', {
     path: 'admin',
