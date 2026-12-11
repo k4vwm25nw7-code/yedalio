@@ -26,9 +26,12 @@ export function AppHeader() {
         <NavLink href="/" label="מורים" />
         {session ? (
           <>
-            <NavLink href="/my-bookings" label="ההזמנות שלי" />
+            <NavLink href="/my-bookings" label="השיעורים שלי" />
             {role === 'tutor' ? (
-              <NavLink href="/dashboard" label="לוח מורה" />
+              <>
+                <NavLink href="/dashboard" label="לוח מורה" />
+                <NavLink href="/availability" label="זמינות" />
+              </>
             ) : null}
             {role === 'admin' ? <NavLink href="/admin" label="ניהול" /> : null}
             <NavLink href="/become-tutor" label={role === 'tutor' ? 'הפרופיל שלי' : 'הצטרפות כמורה'} />

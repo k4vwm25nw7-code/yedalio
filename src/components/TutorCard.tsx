@@ -29,7 +29,7 @@ export function TutorCard({ tutor }: { tutor: Tutor }) {
           <Text style={ui.muted} numberOfLines={1}>
             {tutor.regions.join(', ')} · {modeLabel(tutor)}
           </Text>
-          <Text style={styles.price}>₪{tutor.price_ils} לשעה</Text>
+          {tutor.price_ils !== null ? <Text style={styles.price}>החל מ-₪{tutor.price_ils} לשיעור</Text> : null}
         </View>
       </Pressable>
     </Link>
