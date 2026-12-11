@@ -178,13 +178,13 @@ function TutorDashboard({ userId }: { userId: string }) {
           </View>
           <View style={ui.row}>
             <Button
-              title="›"
+              title="הקודם"
               variant="secondary"
               onPress={() => setChosenDay(addDays(selectedDay, view === 'week' ? -7 : -1))}
             />
             <Button title="היום" variant="secondary" onPress={() => setChosenDay(today)} />
             <Button
-              title="‹"
+              title="הבא"
               variant="secondary"
               onPress={() => setChosenDay(addDays(selectedDay, view === 'week' ? 7 : 1))}
             />

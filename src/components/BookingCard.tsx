@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import type { Booking } from '@/lib/api';
 import type { BookingStatus } from '@/lib/domain';
-import { formatDateTime, formatTime } from '@/lib/format';
+import { formatDate, formatTimeRange } from '@/lib/format';
 
 import { colors, ui } from './theme';
 
@@ -28,7 +28,7 @@ export function BookingCard({ booking, showTutor = true, children }: Props) {
     <View style={ui.card}>
       {showTutor && booking.tutors ? <Text style={ui.heading}>{booking.tutors.display_name}</Text> : null}
       <Text style={ui.text}>
-        {formatDateTime(booking.starts_at)}–{formatTime(booking.ends_at)}
+        {formatDate(booking.starts_at)}, {formatTimeRange(booking.starts_at, booking.ends_at)}
       </Text>
       {booking.lesson_types ? <Text style={ui.muted}>{booking.lesson_types.name}</Text> : null}
       {booking.note ? <Text style={ui.muted}>{booking.note}</Text> : null}

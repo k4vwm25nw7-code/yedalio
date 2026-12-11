@@ -9,7 +9,7 @@ import { colors, ui } from '@/components/theme';
 import { bookSlot, getLessonType, getTutor, rescheduleBooking, type BookingResult } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { NOTE_MAX, validateBooking, type LessonType, type Tutor } from '@/lib/domain';
-import { formatDateTime, formatTime } from '@/lib/format';
+import { formatDate, formatTimeRange } from '@/lib/format';
 
 function Notice({ message }: { message: string }) {
   return (
@@ -132,7 +132,7 @@ function Book({
             {lessonType.name} · {lessonType.minutes} דקות
           </Text>
           <Text style={styles.when}>
-            {formatDateTime(start)}–{formatTime(end)}
+            {formatDate(start)}, {formatTimeRange(start, end)}
           </Text>
           <Text style={ui.muted}>שעון ישראל</Text>
           <Text style={styles.price}>₪{lessonType.price_ils}</Text>

@@ -1,11 +1,17 @@
 // Hebrew date/time formatting, always in Israel time.
 import { TIME_ZONE, weekdayOf, WEEKDAYS } from './domain';
 
-const dateTime = new Intl.DateTimeFormat('he-IL', { timeZone: TIME_ZONE, dateStyle: 'full', timeStyle: 'short' });
+const date = new Intl.DateTimeFormat('he-IL', { timeZone: TIME_ZONE, dateStyle: 'full' });
 const time = new Intl.DateTimeFormat('he-IL', { timeZone: TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
-export function formatDateTime(iso: string): string {
-  return dateTime.format(new Date(iso));
+export function formatDate(iso: string): string {
+  return date.format(new Date(iso));
+}
+
+// "16:00–17:00" kept left-to-right inside Hebrew text (an LTR isolate), so
+// the bidi algorithm does not swap the two times.
+export function formatTimeRange(start: Date | string, end: Date | string): string {
+  return `\u2066${formatTime(start)}–${formatTime(end)}\u2069`;
 }
 
 export function formatTime(instant: Date | string): string {
