@@ -46,7 +46,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [userId]);
 
   const signOut = useCallback(async () => {
-    await getSupabase().auth.signOut();
+    // Local scope clears this device's session even when offline.
+    await getSupabase().auth.signOut({ scope: 'local' });
   }, []);
 
   return (
