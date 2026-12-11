@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-import { anonClient, cleanup, makeUser } from '../tests/helpers.mjs';
+import { anonClient, cleanup, makeUsers } from '../tests/helpers.mjs';
 import { SUPABASE_URL } from './lib/supabase-admin.mjs';
 
 const { values: args } = parseArgs({
@@ -102,8 +102,10 @@ async function waitForText(cdp, texts, timeoutMs = 20000) {
     if (await cdp.eval(check)) return;
     await sleep(250);
   }
-  const seen = await cdp.eval('document.body.innerText.slice(0, 300)');
-  throw new Error(`Timed out waiting for: ${texts.join(', ')}\nPage text: ${seen}`);
+  // Report only the route and missing markers: page text can hold private data.
+  const missing = await cdp.eval(`(${JSON.stringify(texts)}).filter((t) => !document.body.innerText.includes(t))`);
+  const route = await cdp.eval('location.pathname + location.search');
+  throw new Error(`Timed out on ${route} waiting for: ${missing.join(', ')}`);
 }
 
 async function navigate(cdp, path) {
@@ -132,23 +134,35 @@ let chrome;
 try {
   mkdirSync(args.out, { recursive: true });
 
-  const [adm, student, tutor] = await Promise.all([
-    makeUser('admin'),
-    makeUser('student'),
-    makeUser('tutor', {
-      display_name: 'מורה לצילום מסך',
-      subjects: ['מתמטיקה', 'פיזיקה'],
-      levels: ['בגרויות'],
-      regions: ['מרכז'],
-    }),
-    makeUser('tutor', {
-      display_name: PENDING_NAME,
-      bio: 'מורה למתמטיקה ולפיזיקה, 6 שנות ניסיון.',
-      subjects: ['מתמטיקה', 'פיזיקה'],
-      levels: ['חטיבת ביניים', 'בגרויות'],
-      regions: ['תל אביב', 'אונליין'],
-    }),
+  const [adm, student, tutor] = await makeUsers([
+    ['admin'],
+    ['student'],
+    [
+      'tutor',
+      {
+        display_name: 'מורה לצילום מסך',
+        subjects: ['מתמטיקה', 'פיזיקה'],
+        levels: ['בגרויות'],
+        regions: ['מרכז'],
+      },
+    ],
+    [
+      'tutor',
+      {
+        display_name: PENDING_NAME,
+        bio: 'מורה למתמטיקה ולפיזיקה, 6 שנות ניסיון.',
+        subjects: ['מתמטיקה', 'פיזיקה'],
+        levels: ['חטיבת ביניים', 'בגרויות'],
+        regions: ['תל אביב', 'אונליין'],
+      },
+    ],
   ]);
+  const { error: privateError } = await tutor.client.from('tutor_private').insert({
+    tutor_id: tutor.id,
+    payment_url: 'https://payboxapp.com/screenshot',
+    email: tutor.email,
+  });
+  if (privateError) throw privateError;
   const { error: approveError } = await adm.client.rpc('admin_set_tutor_status', {
     p_tutor_id: tutor.id,
     p_status: 'approved',

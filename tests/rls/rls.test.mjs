@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 
-import { adminClient, anonClient, cleanup, createdUserIds, makeUser } from '../helpers.mjs';
+import { adminClient, anonClient, cleanup, createdUserIds, makeUsers } from '../helpers.mjs';
 
 const REF = process.env.SUPABASE_PROJECT_REF ?? 'splafkvueovbfavyllfd';
 const admin = adminClient();
@@ -39,13 +39,13 @@ async function bookingStatus(id) {
 let adm, studentA, studentB, tutor1, tutor2, tutor3, bookingId;
 
 before(async () => {
-  [adm, studentA, studentB, tutor1, tutor2, tutor3] = await Promise.all([
-    makeUser('admin'),
-    makeUser('student'),
-    makeUser('student'),
-    makeUser('tutor'),
-    makeUser('tutor'),
-    makeUser('tutor'),
+  [adm, studentA, studentB, tutor1, tutor2, tutor3] = await makeUsers([
+    ['admin'],
+    ['student'],
+    ['student'],
+    ['tutor'],
+    ['tutor'],
+    ['tutor'],
   ]);
   for (const t of [tutor1, tutor3]) {
     const { error } = await t.client.from('tutor_private').insert({ tutor_id: t.id, ...PRIVATE });
@@ -183,6 +183,19 @@ describe('bookings', () => {
     bookingId = data.id;
   });
 
+  it('7g: a tutor cannot book its own profile or any other tutor', async () => {
+    const row = (user, tutorId) => ({ student_id: user.id, tutor_id: tutorId, starts_at: future(), note: 'שלום' });
+    const self = await tutor1.client.from('bookings').insert(row(tutor1, tutor1.id));
+    assert.equal(self.error?.code, '42501', 'self-booking should be denied');
+    const other = await tutor3.client.from('bookings').insert(row(tutor3, tutor1.id));
+    assert.equal(other.error?.code, '42501', 'tutor booking another tutor should be denied');
+    const { count } = await admin
+      .from('bookings')
+      .select('id', { count: 'exact', head: true })
+      .in('student_id', [tutor1.id, tutor3.id]);
+    assert.equal(count, 0);
+  });
+
   it('7f: the booking is invisible to a second student and a second tutor', async () => {
     for (const user of [studentB, tutor3]) {
       const { data, error } = await user.client.from('bookings').select('id').eq('id', bookingId);
@@ -236,6 +249,13 @@ describe('bookings', () => {
 });
 
 describe('payment url and admin', () => {
+  it('7m: admin cannot approve a tutor without payment and contact details', async () => {
+    const { error } = await adm.client.rpc('admin_set_tutor_status', { p_tutor_id: tutor2.id, p_status: 'approved' });
+    assert.equal(error?.code, '23514');
+    const { data } = await admin.from('tutors').select('status').eq('id', tutor2.id).single();
+    assert.equal(data.status, 'pending');
+  });
+
   it('7j: payment_url must be https', async () => {
     const { error } = await tutor2.client
       .from('tutor_private')

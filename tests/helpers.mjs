@@ -44,6 +44,16 @@ export async function makeUser(role, tutorFields = {}) {
   return { id, email, client, session };
 }
 
+// Creates users concurrently but waits for every attempt to settle before
+// throwing, so cleanup() never runs while a creation is still in flight.
+// specs: array of makeUser argument lists, e.g. [['admin'], ['tutor', {...}]].
+export async function makeUsers(specs) {
+  const results = await Promise.allSettled(specs.map((args) => makeUser(...args)));
+  const failed = results.find((r) => r.status === 'rejected');
+  if (failed) throw failed.reason;
+  return results.map((r) => r.value);
+}
+
 export function createdUserIds() {
   return [...created];
 }
