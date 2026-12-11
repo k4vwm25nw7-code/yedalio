@@ -20,7 +20,13 @@ const fetchData = (tutorId: string) => Promise.all([getTutor(tutorId), listBooki
 
 export default function Dashboard() {
   const { session, loading } = useAuth();
-  const userId = session?.user.id;
+  if (loading) return null;
+  if (!session) return <SignInPrompt message="כדי לראות את לוח המורה יש להתחבר." />;
+  // Keyed by user so switching accounts drops the previous user's private data.
+  return <TutorDashboard key={session.user.id} userId={session.user.id} />;
+}
+
+function TutorDashboard({ userId }: { userId: string }) {
   const [tutor, setTutor] = useState<Tutor | null | undefined>(undefined);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -32,12 +38,15 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    if (!userId) return;
-    fetchData(userId).then(apply, () => setError('לא הצלחנו לטעון את הבקשות'));
+    let active = true;
+    fetchData(userId).then(
+      (data) => active && apply(data),
+      () => active && setError('לא הצלחנו לטעון את הבקשות'),
+    );
+    return () => {
+      active = false;
+    };
   }, [userId]);
-
-  if (loading) return null;
-  if (!session) return <SignInPrompt message="כדי לראות את לוח המורה יש להתחבר." />;
   if (tutor === undefined) return error ? <Text style={[ui.error, styles.pad]}>{error}</Text> : <ActivityIndicator style={styles.pad} />;
   if (tutor === null) {
     return (
@@ -55,7 +64,7 @@ export default function Dashboard() {
     setError(null);
     try {
       await setBookingStatus(id, status);
-      if (userId) apply(await fetchData(userId));
+      apply(await fetchData(userId));
     } catch {
       setError('העדכון נכשל. נסו שוב.');
     } finally {

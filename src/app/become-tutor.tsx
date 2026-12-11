@@ -8,7 +8,7 @@ import { SignInPrompt } from '@/components/SignInPrompt';
 import { colors, ui } from '@/components/theme';
 import { getTutor, getTutorPrivate, saveTutor } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { LEVELS, REGIONS, SUBJECTS, validatePaymentUrl, type TutorStatus } from '@/lib/domain';
+import { LEVELS, REGIONS, SUBJECTS, normalizePaymentUrl, type TutorStatus } from '@/lib/domain';
 
 type Form = {
   display_name: string;
@@ -54,8 +54,8 @@ function validate(f: Form): string | null {
   if (f.regions.length === 0) return 'יש לבחור לפחות אזור אחד';
   if (!f.online && !f.in_person) return 'יש לבחור אונליין ו/או פרונטלי';
   if (!/^\d+$/.test(f.price) || Number(f.price) <= 0) return 'יש להזין מחיר לשעה במספר שלם';
-  const paymentError = validatePaymentUrl(f.payment_url);
-  if (paymentError) return paymentError;
+  const payment = normalizePaymentUrl(f.payment_url);
+  if ('error' in payment) return payment.error;
   if (!f.phone.trim() && !f.email.trim()) return 'יש להזין טלפון או מייל ליצירת קשר';
   return null;
 }
@@ -89,8 +89,15 @@ function MultiSelect({
 }
 
 export default function BecomeTutor() {
-  const { session, loading, refreshRole } = useAuth();
-  const userId = session?.user.id;
+  const { session, loading } = useAuth();
+  if (loading) return null;
+  if (!session) return <SignInPrompt message="כדי להצטרף כמורה יש להתחבר." />;
+  // Keyed by user so switching accounts drops the previous user's private data.
+  return <TutorForm key={session.user.id} userId={session.user.id} email={session.user.email ?? ''} />;
+}
+
+function TutorForm({ userId, email }: { userId: string; email: string }) {
+  const { refreshRole } = useAuth();
   const [form, setForm] = useState<Form | null>(null);
   const [status, setStatus] = useState<TutorStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -98,9 +105,10 @@ export default function BecomeTutor() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!userId) return;
+    let active = true;
     Promise.all([getTutor(userId), getTutorPrivate(userId)])
       .then(([tutor, priv]) => {
+        if (!active) return;
         setStatus(tutor?.status ?? null);
         setForm(
           tutor
@@ -118,14 +126,15 @@ export default function BecomeTutor() {
                 phone: priv?.phone ?? '',
                 email: priv?.email ?? '',
               }
-            : { ...EMPTY, email: session?.user.email ?? '' },
+            : { ...EMPTY, email },
         );
       })
-      .catch(() => setError('לא הצלחנו לטעון את הפרופיל'));
-  }, [userId, session?.user.email]);
+      .catch(() => active && setError('לא הצלחנו לטעון את הפרופיל'));
+    return () => {
+      active = false;
+    };
+  }, [userId, email]);
 
-  if (loading) return null;
-  if (!session || !userId) return <SignInPrompt message="כדי להצטרף כמורה יש להתחבר." />;
   if (!form) return error ? <Text style={[ui.error, styles.pad]}>{error}</Text> : <ActivityIndicator style={styles.pad} />;
 
   const update = <K extends keyof Form>(key: K) => (value: Form[K]) => {
@@ -134,10 +143,11 @@ export default function BecomeTutor() {
   };
 
   async function submit() {
-    if (!form || !userId) return;
+    if (!form) return;
     const invalid = validate(form);
     setError(invalid);
-    if (invalid) return;
+    const payment = normalizePaymentUrl(form.payment_url);
+    if (invalid || 'error' in payment) return;
     setBusy(true);
     try {
       await saveTutor(
@@ -154,11 +164,12 @@ export default function BecomeTutor() {
           price_ils: Number(form.price),
         },
         {
-          payment_url: form.payment_url.trim(),
+          payment_url: payment.url,
           phone: form.phone.trim() || null,
           email: form.email.trim() || null,
         },
       );
+      setForm((f) => (f ? { ...f, payment_url: payment.url } : f));
       setStatus((s) => s ?? 'pending');
       setSaved(true);
       await refreshRole();

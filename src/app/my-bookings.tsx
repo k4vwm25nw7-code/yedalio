@@ -9,24 +9,31 @@ import { useAuth } from '@/lib/auth';
 
 export default function MyBookings() {
   const { session, loading } = useAuth();
-  const userId = session?.user.id;
+  if (loading) return null;
+  if (!session) return <SignInPrompt message="כדי לראות את ההזמנות שלך יש להתחבר." />;
+  // Keyed by user so switching accounts drops the previous user's private data.
+  return <StudentBookings key={session.user.id} userId={session.user.id} />;
+}
+
+function StudentBookings({ userId }: { userId: string }) {
   const [bookings, setBookings] = useState<Booking[] | null>(null);
   const [contacts, setContacts] = useState<Record<string, TutorPrivate>>({});
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!userId) return;
+    let active = true;
     (async () => {
       const list = await listBookings({ studentId: userId });
       const acceptedTutors = [...new Set(list.filter((b) => b.status === 'accepted').map((b) => b.tutor_id))];
       const privs = await listTutorPrivate(acceptedTutors);
+      if (!active) return;
       setContacts(Object.fromEntries(privs.map((p) => [p.tutor_id, p])));
       setBookings(list);
-    })().catch(() => setError('לא הצלחנו לטעון את ההזמנות'));
+    })().catch(() => active && setError('לא הצלחנו לטעון את ההזמנות'));
+    return () => {
+      active = false;
+    };
   }, [userId]);
-
-  if (loading) return null;
-  if (!session) return <SignInPrompt message="כדי לראות את ההזמנות שלך יש להתחבר." />;
 
   return (
     <ScrollView>

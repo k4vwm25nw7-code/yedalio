@@ -9,8 +9,8 @@ import {
   parseDateTime,
   REGIONS,
   SUBJECTS,
+  normalizePaymentUrl,
   validateBooking,
-  validatePaymentUrl,
   type Tutor,
 } from '../../src/lib/domain.ts';
 
@@ -118,7 +118,7 @@ describe('validateBooking', () => {
   });
 });
 
-describe('validatePaymentUrl', () => {
+describe('normalizePaymentUrl', () => {
   it('accepts https PayBox and Bit links', () => {
     for (const url of [
       'https://payboxapp.com/abc',
@@ -128,10 +128,13 @@ describe('validatePaymentUrl', () => {
       'https://bitpay.co.il/app/me/abc',
       'https://www.bitpay.co.il/app/me/abc?x=1',
     ]) {
-      assert.equal(validatePaymentUrl(url), null, url);
+      assert.deepEqual(normalizePaymentUrl(url), { url }, url);
     }
   });
-  it('rejects http, lookalike hosts and userinfo tricks', () => {
+  it('normalizes uppercase scheme and host so the database check accepts it', () => {
+    assert.deepEqual(normalizePaymentUrl(' HTTPS://PayBoxApp.com/Abc '), { url: 'https://payboxapp.com/Abc' });
+  });
+  it('rejects http, lookalike hosts, userinfo and backslash tricks', () => {
     for (const url of [
       'http://payboxapp.com/abc',
       'https://evilpaybox.com/abc',
@@ -139,12 +142,15 @@ describe('validatePaymentUrl', () => {
       'https://bit.co.il.evil.com/x',
       'https://payboxapp.com.evil.com/',
       'https://payboxapp.com@evil.com/',
+      'https://user@payboxapp.com/',
+      'https://evil.com\\.payboxapp.com/',
+      'https://evil.com\\@payboxapp.com/',
       'https://example.com/?u=payboxapp.com',
       'javascript:alert(1)',
       'payboxapp.com/abc',
       '',
     ]) {
-      assert.notEqual(validatePaymentUrl(url), null, url);
+      assert.ok('error' in normalizePaymentUrl(url), url);
     }
   });
 });

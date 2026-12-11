@@ -107,13 +107,22 @@ export function validateBooking(
   return null;
 }
 
-// Returns a Hebrew error message, or null when the URL is an allowed payment link.
-export function validatePaymentUrl(url: string): string | null {
-  const match = /^https:\/\/([^/?#:@\s]+)(?::\d+)?(?:[/?#]\S*)?$/i.exec(url.trim());
-  if (!match) return 'קישור התשלום חייב להתחיל ב-https://';
-  const host = match[1].toLowerCase();
-  const allowed = PAYMENT_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
-  return allowed ? null : 'יש להזין קישור PayBox או Bit';
+// Parses the link the way the browser will and returns its normalized form
+// (the value to save), or a Hebrew error message.
+export function normalizePaymentUrl(input: string): { url: string } | { error: string } {
+  let parsed: URL;
+  try {
+    parsed = new URL(input.trim());
+  } catch {
+    return { error: 'קישור התשלום חייב להתחיל ב-https://' };
+  }
+  if (parsed.protocol !== 'https:') return { error: 'קישור התשלום חייב להתחיל ב-https://' };
+  const host = parsed.hostname;
+  const allowed =
+    !parsed.username &&
+    !parsed.password &&
+    PAYMENT_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
+  return allowed ? { url: parsed.href } : { error: 'יש להזין קישור PayBox או Bit' };
 }
 
 const TRANSITIONS: Record<BookingStatus, readonly BookingStatus[]> = {
