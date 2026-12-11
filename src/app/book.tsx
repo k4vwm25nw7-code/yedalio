@@ -10,21 +10,9 @@ import { createBooking, getTutor } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { NOTE_MAX, parseDateTime, validateBooking, type Tutor } from '@/lib/domain';
 
-export default function Book() {
+export default function BookScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { session, loading } = useAuth();
-  const [tutor, setTutor] = useState<Tutor | null>(null);
-  const [date, setDate] = useState('');
-  const [time, setTime] = useState('');
-  const [note, setNote] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
-
-  useEffect(() => {
-    if (id) getTutor(id).then(setTutor, () => setTutor(null));
-  }, [id]);
-
   if (loading) return null;
   if (!session) return <SignInPrompt message="כדי לשלוח בקשה לשיעור יש להתחבר." />;
   if (!id) {
@@ -34,6 +22,31 @@ export default function Book() {
       </View>
     );
   }
+  // Keyed by user and tutor so a draft never carries over to another account
+  // or another tutor.
+  const userId = session.user.id;
+  return <Book key={`${userId}:${id}`} userId={userId} tutorId={id} />;
+}
+
+function Book({ userId, tutorId }: { userId: string; tutorId: string }) {
+  const [tutor, setTutor] = useState<Tutor | null>(null);
+  const [date, setDate] = useState('');
+  const [time, setTime] = useState('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getTutor(tutorId).then(
+      (t) => active && setTutor(t),
+      () => active && setTutor(null),
+    );
+    return () => {
+      active = false;
+    };
+  }, [tutorId]);
 
   if (sent) {
     return (
@@ -50,10 +63,10 @@ export default function Book() {
     const startsAt = parseDateTime(date, time);
     const invalid = validateBooking({ startsAt, note });
     setError(invalid);
-    if (invalid || !startsAt || !session || !id) return;
+    if (invalid || !startsAt) return;
     setBusy(true);
     try {
-      await createBooking({ studentId: session.user.id, tutorId: id, startsAt, note });
+      await createBooking({ studentId: userId, tutorId, startsAt, note });
       setSent(true);
     } catch {
       setError('שליחת הבקשה נכשלה. נסו שוב.');

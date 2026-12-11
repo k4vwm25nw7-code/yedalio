@@ -17,15 +17,29 @@ function Section({ title, value }: { title: string; value: string }) {
   );
 }
 
-export default function TutorProfile() {
+export default function TutorProfileScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const { session } = useAuth();
+  const userId = session?.user.id ?? null;
+  // Keyed by user and tutor so a sign-out or account switch drops what the
+  // previous viewer was allowed to see (e.g. their own pending profile).
+  return <TutorProfile key={`${userId ?? ''}:${id ?? ''}`} id={id} signedIn={!!userId} />;
+}
+
+function TutorProfile({ id, signedIn }: { id?: string; signedIn: boolean }) {
   const [tutor, setTutor] = useState<Tutor | null | undefined>(undefined);
 
   // Static HTML is rendered without query params, so the first client render
   // must also be the loading state; a missing id resolves to "not found".
   useEffect(() => {
-    (id ? getTutor(id) : Promise.resolve(null)).then(setTutor, () => setTutor(null));
+    let active = true;
+    (id ? getTutor(id) : Promise.resolve(null)).then(
+      (t) => active && setTutor(t),
+      () => active && setTutor(null),
+    );
+    return () => {
+      active = false;
+    };
   }, [id]);
 
   if (tutor === null) {
@@ -50,9 +64,9 @@ export default function TutorProfile() {
         <Section title="אופן הלימוד" value={modeLabel(tutor)} />
         {tutor.status === 'approved' ? (
           <Link
-            href={session ? { pathname: '/book', params: { id: tutor.id } } : '/login'}
+            href={signedIn ? { pathname: '/book', params: { id: tutor.id } } : '/login'}
             style={styles.cta}>
-            {session ? 'שליחת בקשה לשיעור' : 'התחברו כדי לשלוח בקשה לשיעור'}
+            {signedIn ? 'שליחת בקשה לשיעור' : 'התחברו כדי לשלוח בקשה לשיעור'}
           </Link>
         ) : (
           <Text style={ui.muted}>הפרופיל ממתין לאישור מנהל ואינו מוצג לציבור.</Text>
