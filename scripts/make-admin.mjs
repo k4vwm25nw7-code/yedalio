@@ -12,4 +12,4 @@ const admin = adminClient();
 const user = await ensureUser(admin, email);
 const { error } = await admin.from('profiles').update({ role: 'admin' }).eq('id', user.id);
 if (error) throw error;
-console.log(`${email} is now an admin.`);
+console.log('Admin role granted.');
