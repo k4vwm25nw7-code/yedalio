@@ -1,12 +1,16 @@
-import { Link, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { Button } from '@/components/Button';
+import { Chip } from '@/components/Chip';
+import { ReviewList } from '@/components/ReviewList';
+import { SlotPicker } from '@/components/SlotPicker';
 import { modeLabel } from '@/components/TutorCard';
-import { colors, ui } from '@/components/theme';
-import { getTutor } from '@/lib/api';
+import { ui } from '@/components/theme';
+import { getCalendar, getTutor, listReviews, type Calendar, type Review } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import type { Tutor } from '@/lib/domain';
+import { tutorShareUrl, type Tutor } from '@/lib/domain';
 
 function Section({ title, value }: { title: string; value: string }) {
   return (
@@ -26,69 +30,117 @@ export default function TutorProfileScreen() {
   return <TutorProfile key={`${userId ?? ''}:${id ?? ''}`} id={id} />;
 }
 
-// Only signed-in students can book; everyone else gets a sign-in link or an explanation.
-function BookingAction({ tutorId }: { tutorId: string }) {
+// Who may book: only signed-in students. Everyone sees the free slots.
+function BookingHint() {
   const { session, role, roleLoading, loading } = useAuth();
   if (loading || roleLoading) return null;
-  if (!session) {
-    return (
-      <Link href="/login" style={styles.cta}>
-        התחברו כדי לשלוח בקשה לשיעור
-      </Link>
-    );
-  }
-  if (role !== 'student') {
-    return <Text style={ui.muted}>שליחת בקשות לשיעור זמינה לחשבונות תלמיד בלבד.</Text>;
+  if (!session) return <Text style={ui.muted}>כדי להזמין שיעור יש להתחבר.</Text>;
+  if (role !== 'student') return <Text style={ui.muted}>הזמנת שיעורים זמינה לחשבונות תלמיד בלבד.</Text>;
+  return null;
+}
+
+function CopyLink({ tutorId }: { tutorId: string }) {
+  const [copied, setCopied] = useState<boolean | null>(null);
+  async function copy() {
+    const url = tutorShareUrl(window.location.origin, process.env.EXPO_BASE_URL ?? '', tutorId);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
   }
   return (
-    <Link href={{ pathname: '/book', params: { id: tutorId } }} style={styles.cta}>
-      שליחת בקשה לשיעור
-    </Link>
+    <View style={styles.copy}>
+      <Button title="העתקת קישור לעמוד" variant="secondary" onPress={copy} />
+      {copied === true ? <Text style={ui.success}>הקישור הועתק</Text> : null}
+      {copied === false ? <Text style={ui.error}>ההעתקה נכשלה</Text> : null}
+    </View>
   );
 }
 
+type Loaded = { tutor: Tutor; calendar: Calendar; reviews: Review[] };
+
 function TutorProfile({ id }: { id?: string }) {
-  const [tutor, setTutor] = useState<Tutor | null | undefined>(undefined);
+  const [data, setData] = useState<Loaded | null | undefined>(undefined);
+  const [typeId, setTypeId] = useState<string | null>(null);
 
   // Static HTML is rendered without query params, so the first client render
   // must also be the loading state; a missing id resolves to "not found".
   useEffect(() => {
     let active = true;
-    (id ? getTutor(id) : Promise.resolve(null)).then(
-      (t) => active && setTutor(t),
-      () => active && setTutor(null),
+    (async () => {
+      const tutor = id ? await getTutor(id) : null;
+      if (!tutor) return null;
+      const [calendar, reviews] = await Promise.all([getCalendar(tutor.id), listReviews(tutor.id)]);
+      return { tutor, calendar, reviews };
+    })().then(
+      (loaded) => active && setData(loaded),
+      () => active && setData(null),
     );
     return () => {
       active = false;
     };
   }, [id]);
 
-  if (tutor === null) {
+  if (data === null) {
     return (
       <View style={ui.screen}>
         <Text style={ui.text}>המורה לא נמצא/ה.</Text>
       </View>
     );
   }
-  if (tutor === undefined) return <ActivityIndicator style={styles.loading} />;
+  if (data === undefined) return <ActivityIndicator style={styles.loading} />;
+
+  const { tutor, calendar, reviews } = data;
+  const lessonType = calendar.lessonTypes.find((t) => t.id === typeId) ?? calendar.lessonTypes[0];
 
   return (
     <ScrollView>
       <View style={ui.screen}>
         {tutor.photo_url ? <Image source={{ uri: tutor.photo_url }} style={styles.photo} /> : null}
         <Text style={ui.title}>{tutor.display_name}</Text>
-        <Text style={styles.price}>₪{tutor.price_ils} לשעה</Text>
         {tutor.bio ? <Text style={ui.text}>{tutor.bio}</Text> : null}
         <Section title="מקצועות" value={tutor.subjects.join(', ')} />
         <Section title="שלבים" value={tutor.levels.join(', ')} />
         <Section title="אזורים" value={tutor.regions.join(', ')} />
         <Section title="אופן הלימוד" value={modeLabel(tutor)} />
-        {tutor.status === 'approved' ? (
-          <BookingAction tutorId={tutor.id} />
-        ) : (
+        <CopyLink tutorId={tutor.id} />
+
+        <Text style={ui.heading}>בחירת מועד</Text>
+        {tutor.status !== 'approved' ? (
           <Text style={ui.muted}>הפרופיל ממתין לאישור מנהל ואינו מוצג לציבור.</Text>
+        ) : !lessonType ? (
+          <Text style={ui.muted}>המורה עדיין לא הגדיר/ה סוגי שיעורים.</Text>
+        ) : (
+          <>
+            <View style={ui.row}>
+              {calendar.lessonTypes.map((t) => (
+                <Chip
+                  key={t.id}
+                  label={`${t.name} · ${t.minutes} דק׳ · ₪${t.price_ils}`}
+                  selected={t.id === lessonType.id}
+                  onPress={() => setTypeId(t.id)}
+                />
+              ))}
+            </View>
+            <BookingHint />
+            <SlotPicker
+              tutorId={tutor.id}
+              settings={tutor}
+              lessonType={lessonType}
+              rules={calendar.rules}
+              timeOff={calendar.timeOff}
+              onSelect={(start) => router.push({ pathname: '/book', params: { type: lessonType.id, start } })}
+            />
+            <Text style={ui.muted}>
+              {tutor.auto_confirm ? 'השיעור נקבע מיד עם ההזמנה.' : 'המורה מאשר/ת כל הזמנה.'} ביטול עד{' '}
+              {tutor.cancel_window_hours} שעות לפני השיעור. פרטי התשלום ויצירת הקשר יוצגו לאחר אישור השיעור.
+            </Text>
+          </>
         )}
-        <Text style={ui.muted}>פרטי התשלום ויצירת הקשר יוצגו לאחר שהמורה יאשר/תאשר את הבקשה.</Text>
+
+        <ReviewList reviews={reviews} />
       </View>
     </ScrollView>
   );
@@ -97,17 +149,6 @@ function TutorProfile({ id }: { id?: string }) {
 const styles = StyleSheet.create({
   loading: { marginTop: 32 },
   photo: { width: 120, height: 120, borderRadius: 60, alignSelf: 'center' },
-  price: { fontSize: 18, fontWeight: '600', color: colors.text },
   section: { gap: 2 },
-  cta: {
-    marginTop: 8,
-    backgroundColor: colors.primary,
-    color: '#fff',
-    textAlign: 'center',
-    fontSize: 16,
-    fontWeight: '600',
-    paddingVertical: 12,
-    borderRadius: 10,
-    overflow: 'hidden',
-  },
+  copy: { gap: 4, alignItems: 'flex-start' },
 });

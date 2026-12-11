@@ -1,3 +1,4 @@
+import { Link } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -19,7 +20,6 @@ type Form = {
   regions: string[];
   online: boolean;
   in_person: boolean;
-  price: string;
   payment_url: string;
   phone: string;
   email: string;
@@ -34,7 +34,6 @@ const EMPTY: Form = {
   regions: [],
   online: false,
   in_person: false,
-  price: '',
   payment_url: '',
   phone: '',
   email: '',
@@ -53,7 +52,6 @@ function validate(f: Form): string | null {
   if (f.levels.length === 0) return 'יש לבחור לפחות שלב אחד';
   if (f.regions.length === 0) return 'יש לבחור לפחות אזור אחד';
   if (!f.online && !f.in_person) return 'יש לבחור אונליין ו/או פרונטלי';
-  if (!/^\d+$/.test(f.price) || Number(f.price) <= 0) return 'יש להזין מחיר לשעה במספר שלם';
   const payment = normalizePaymentUrl(f.payment_url);
   if ('error' in payment) return payment.error;
   if (!f.phone.trim() && !f.email.trim()) return 'יש להזין טלפון או מייל ליצירת קשר';
@@ -121,7 +119,6 @@ function TutorForm({ userId, email }: { userId: string; email: string }) {
                 regions: tutor.regions,
                 online: tutor.online,
                 in_person: tutor.in_person,
-                price: String(tutor.price_ils),
                 payment_url: priv?.payment_url ?? '',
                 phone: priv?.phone ?? '',
                 email: priv?.email ?? '',
@@ -161,7 +158,6 @@ function TutorForm({ userId, email }: { userId: string; email: string }) {
           regions: form.regions,
           online: form.online,
           in_person: form.in_person,
-          price_ils: Number(form.price),
         },
         {
           payment_url: payment.url,
@@ -191,6 +187,13 @@ function TutorForm({ userId, email }: { userId: string; email: string }) {
         ) : (
           <Text style={ui.muted}>כל מורה נבדק ומאושר ידנית לפני שהפרופיל מוצג באתר.</Text>
         )}
+        {status ? (
+          <Link href="/availability" style={ui.link}>
+            שעות פעילות, סוגי שיעורים ומחירים
+          </Link>
+        ) : (
+          <Text style={ui.muted}>אחרי השמירה מגדירים שעות פעילות, סוגי שיעורים ומחירים.</Text>
+        )}
         <Field label="שם לתצוגה" value={form.display_name} onChangeText={update('display_name')} maxLength={80} />
         <Field
           label="קישור לתמונה (לא חובה)"
@@ -212,7 +215,6 @@ function TutorForm({ userId, email }: { userId: string; email: string }) {
             <Chip label="פרונטלי" selected={form.in_person} onPress={() => update('in_person')(!form.in_person)} />
           </View>
         </View>
-        <Field label="מחיר לשעה (₪)" value={form.price} onChangeText={update('price')} inputMode="numeric" />
         <Text style={ui.heading}>פרטים פרטיים</Text>
         <Text style={ui.muted}>יוצגו רק לתלמיד/ה שבקשתו/ה אושרה על ידך.</Text>
         <Field

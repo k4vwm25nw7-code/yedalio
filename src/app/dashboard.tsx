@@ -1,14 +1,26 @@
-import { Link } from 'expo-router';
+import { Link, router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BookingCard } from '@/components/BookingCard';
 import { Button } from '@/components/Button';
+import { Chip } from '@/components/Chip';
 import { SignInPrompt } from '@/components/SignInPrompt';
+import { SlotPicker } from '@/components/SlotPicker';
+import { WeekCalendar } from '@/components/WeekCalendar';
 import { ui } from '@/components/theme';
-import { getTutor, listBookings, setBookingStatus, type Booking } from '@/lib/api';
+import { getCalendar, getTutor, listBookings, setBookingStatus, type Booking, type Calendar } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { canTransition, type BookingStatus, type Tutor } from '@/lib/domain';
+import {
+  ACTIVE_STATUSES,
+  addDays,
+  canTransition,
+  jerusalemDay,
+  weekdayOf,
+  type BookingStatus,
+  type Tutor,
+} from '@/lib/domain';
+import { formatDayLabel } from '@/lib/format';
 
 const STATUS_COPY = {
   pending: 'הפרופיל ממתין לאישור מנהל.',
@@ -16,7 +28,16 @@ const STATUS_COPY = {
   rejected: 'הפרופיל לא אושר.',
 } as const;
 
-const fetchData = (tutorId: string) => Promise.all([getTutor(tutorId), listBookings({ tutorId })]);
+type Data = { now: Date; tutor: Tutor | null; bookings: Booking[]; calendar: Calendar };
+
+async function fetchData(tutorId: string): Promise<Data> {
+  const [tutor, bookings, calendar] = await Promise.all([
+    getTutor(tutorId),
+    listBookings({ tutorId }),
+    getCalendar(tutorId),
+  ]);
+  return { now: new Date(), tutor, bookings, calendar };
+}
 
 export default function Dashboard() {
   const { session, loading } = useAuth();
@@ -27,28 +48,32 @@ export default function Dashboard() {
 }
 
 function TutorDashboard({ userId }: { userId: string }) {
-  const [tutor, setTutor] = useState<Tutor | null | undefined>(undefined);
-  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [data, setData] = useState<Data | null>(null);
+  const [view, setView] = useState<'day' | 'week'>('week');
+  // null means today; set by navigation.
+  const [chosenDay, setChosenDay] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-
-  const apply = ([me, list]: [Tutor | null, Booking[]]) => {
-    setTutor(me);
-    setBookings(list);
-  };
+  const [movingId, setMovingId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     fetchData(userId).then(
-      (data) => active && apply(data),
-      () => active && setError('לא הצלחנו לטעון את הבקשות'),
+      (loaded) => active && setData(loaded),
+      () => active && setError('לא הצלחנו לטעון את היומן'),
     );
     return () => {
       active = false;
     };
   }, [userId]);
-  if (tutor === undefined) return error ? <Text style={[ui.error, styles.pad]}>{error}</Text> : <ActivityIndicator style={styles.pad} />;
-  if (tutor === null) {
+
+  if (!data) {
+    return error ? <Text style={[ui.error, styles.pad]}>{error}</Text> : <ActivityIndicator style={styles.pad} />;
+  }
+  const { tutor, bookings, calendar } = data;
+  const today = jerusalemDay(data.now);
+  const selectedDay = chosenDay ?? today;
+  if (!tutor) {
     return (
       <View style={ui.screen}>
         <Text style={ui.text}>עדיין אין לך פרופיל מורה.</Text>
@@ -59,12 +84,17 @@ function TutorDashboard({ userId }: { userId: string }) {
     );
   }
 
+  const weekStart = addDays(selectedDay, -weekdayOf(selectedDay));
+  const now = data.now.getTime();
+  const pending = bookings.filter((b) => b.status === 'pending' && Date.parse(b.starts_at) > now);
+  const dayBookings = bookings.filter((b) => jerusalemDay(new Date(b.starts_at)) === selectedDay);
+
   async function respond(id: string, status: BookingStatus) {
     setBusyId(id);
     setError(null);
     try {
       await setBookingStatus(id, status);
-      apply(await fetchData(userId));
+      setData(await fetchData(userId));
     } catch {
       setError('העדכון נכשל. נסו שוב.');
     } finally {
@@ -72,29 +102,116 @@ function TutorDashboard({ userId }: { userId: string }) {
     }
   }
 
+  // The pending list offers only confirm/decline, so a booking's slot picker
+  // opens in one place.
+  const actions = (b: Booking, full = true) => {
+    const upcoming = full && Date.parse(b.starts_at) > now;
+    const movable = upcoming && ACTIVE_STATUSES.includes(b.status) && b.lesson_type_id;
+    const lessonType = calendar.lessonTypes.find((t) => t.id === b.lesson_type_id);
+    return (
+      <>
+        <View style={ui.row}>
+          {canTransition(b.status, 'confirmed') ? (
+            <Button title="אישור" onPress={() => respond(b.id, 'confirmed')} busy={busyId === b.id} />
+          ) : null}
+          {canTransition(b.status, 'declined') ? (
+            <Button
+              title="דחייה"
+              variant="secondary"
+              onPress={() => respond(b.id, 'declined')}
+              disabled={busyId === b.id}
+            />
+          ) : null}
+          {upcoming && canTransition(b.status, 'cancelled') ? (
+            <Button title="ביטול" variant="danger" onPress={() => respond(b.id, 'cancelled')} disabled={busyId === b.id} />
+          ) : null}
+          {movable && lessonType ? (
+            <Button
+              title={movingId === b.id ? 'סגירה' : 'העברה'}
+              variant="secondary"
+              onPress={() => setMovingId(movingId === b.id ? null : b.id)}
+            />
+          ) : null}
+        </View>
+        {movingId === b.id && lessonType ? (
+          <SlotPicker
+            tutorId={tutor.id}
+            settings={tutor}
+            lessonType={lessonType}
+            rules={calendar.rules}
+            timeOff={calendar.timeOff}
+            excludeStart={b.starts_at}
+            onSelect={(start) =>
+              router.push({ pathname: '/book', params: { type: lessonType.id, start, reschedule: b.id } })
+            }
+          />
+        ) : null}
+      </>
+    );
+  };
+
   return (
     <ScrollView>
       <View style={ui.screen}>
         <Text style={ui.title}>לוח מורה</Text>
         <Text style={ui.muted}>{STATUS_COPY[tutor.status]}</Text>
-        <Text style={ui.heading}>בקשות לשיעורים</Text>
+        <Link href="/availability" style={ui.link}>
+          שעות פעילות, ימי חופש וסוגי שיעורים
+        </Link>
         {error ? <Text style={ui.error}>{error}</Text> : null}
-        {bookings.length === 0 ? <Text style={ui.muted}>אין בקשות עדיין.</Text> : null}
-        {bookings.map((b) => (
-          <BookingCard key={b.id} booking={b} showTutor={false}>
-            {canTransition(b.status, 'accepted') ? (
-              <View style={ui.row}>
-                <Button title="אישור" onPress={() => respond(b.id, 'accepted')} busy={busyId === b.id} />
-                <Button
-                  title="דחייה"
-                  variant="secondary"
-                  onPress={() => respond(b.id, 'declined')}
-                  disabled={busyId === b.id}
-                />
-              </View>
-            ) : null}
-          </BookingCard>
-        ))}
+
+        {pending.length > 0 ? (
+          <>
+            <Text style={ui.heading}>ממתינות לאישור ({pending.length})</Text>
+            {pending.map((b) => (
+              <BookingCard key={b.id} booking={b} showTutor={false}>
+                {actions(b, false)}
+              </BookingCard>
+            ))}
+          </>
+        ) : null}
+
+        <View style={styles.toolbar}>
+          <View style={ui.row}>
+            <Chip label="שבוע" selected={view === 'week'} onPress={() => setView('week')} />
+            <Chip label="יום" selected={view === 'day'} onPress={() => setView('day')} />
+          </View>
+          <View style={ui.row}>
+            <Button
+              title="›"
+              variant="secondary"
+              onPress={() => setChosenDay(addDays(selectedDay, view === 'week' ? -7 : -1))}
+            />
+            <Button title="היום" variant="secondary" onPress={() => setChosenDay(today)} />
+            <Button
+              title="‹"
+              variant="secondary"
+              onPress={() => setChosenDay(addDays(selectedDay, view === 'week' ? 7 : 1))}
+            />
+          </View>
+        </View>
+
+        {view === 'week' ? (
+          <WeekCalendar
+            weekStart={weekStart}
+            today={today}
+            bookings={bookings}
+            onSelectDay={(day) => {
+              setChosenDay(day);
+              setView('day');
+            }}
+          />
+        ) : (
+          <>
+            <Text style={ui.heading}>{formatDayLabel(selectedDay)}</Text>
+            {dayBookings.length === 0 ? <Text style={ui.muted}>אין שיעורים ביום הזה.</Text> : null}
+            {dayBookings.map((b) => (
+              <BookingCard key={b.id} booking={b} showTutor={false}>
+                {actions(b)}
+              </BookingCard>
+            ))}
+          </>
+        )}
       </View>
     </ScrollView>
   );
@@ -102,4 +219,5 @@ function TutorDashboard({ userId }: { userId: string }) {
 
 const styles = StyleSheet.create({
   pad: { margin: 16 },
+  toolbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
 });
