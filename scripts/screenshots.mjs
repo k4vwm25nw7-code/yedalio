@@ -1,21 +1,20 @@
 // Captures 390x844 @2x screenshots of the main screens with headless Chrome
 // over raw CDP (Node's built-in WebSocket). Signed-in screens use throwaway
-// users whose sessions are injected into localStorage; they are deleted at
-// the end, even on failure. Sessions are only injected into TRUSTED_ORIGINS,
-// re-checked in the page at injection time. The admin capture is served
-// fixture rows so no real pending profiles or booking notes are rendered.
+// users (never approved) whose sessions are injected only into trusted
+// origins. Chrome and the users are cleaned up on completion or interruption.
+// Browser REST reads use real demo tutors and local dashboard/admin fixtures.
 //
 // Usage: node scripts/screenshots.mjs [--url http://localhost:3000/yedalio/] [--out DIR]
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-import { anonClient, cleanup, makeUsers } from '../tests/helpers.mjs';
-import { SUPABASE_URL } from './lib/supabase-admin.mjs';
+import { adminClient, anonClient, signInAs, SUPABASE_URL } from './lib/supabase-admin.mjs';
 
 const { values: args } = parseArgs({
   options: {
@@ -37,6 +36,9 @@ if (!TRUSTED_ORIGINS.includes(ORIGIN)) {
   process.exit(1);
 }
 const STORAGE_KEY = `sb-${new URL(SUPABASE_URL).hostname.split('.')[0]}-auth-token`;
+const CDP_TIMEOUT = 5000;
+const stop = new AbortController();
+const { signal } = stop;
 
 class Cdp {
   #id = 0;
@@ -44,34 +46,62 @@ class Cdp {
   #handlers = new Map();
   constructor(ws) {
     this.ws = ws;
-    ws.addEventListener('message', (e) => {
-      const msg = JSON.parse(e.data);
-      if (msg.method) {
-        this.#handlers.get(msg.method)?.(msg.params);
-        return;
+    ws.addEventListener('error', () => stop.abort(new Error('Chrome CDP socket failed')));
+    ws.addEventListener('close', () => stop.abort(new Error('Chrome CDP socket closed')));
+    ws.addEventListener('message', async (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (msg.method) await this.#handlers.get(msg.method)?.(msg.params);
+        else this.#pending.get(msg.id)?.(msg);
+      } catch {
+        stop.abort(new Error('Could not handle a Chrome CDP message'));
       }
-      const p = this.#pending.get(msg.id);
-      if (!p) return;
-      this.#pending.delete(msg.id);
-      if (msg.error) p.reject(new Error(`${p.method}: ${msg.error.message}`));
-      else p.resolve(msg.result);
     });
   }
   static async connect(url) {
+    const connecting = AbortSignal.any([signal, AbortSignal.timeout(CDP_TIMEOUT)]);
+    connecting.throwIfAborted();
     const ws = new WebSocket(url);
-    await new Promise((resolve, reject) => {
-      ws.addEventListener('open', resolve, { once: true });
-      ws.addEventListener('error', reject, { once: true });
-    });
-    return new Cdp(ws);
+    // Install the socket handlers before waiting for it to open.
+    const cdp = new Cdp(ws);
+    try {
+      await new Promise((resolve, reject) => {
+        ws.addEventListener('open', resolve, { once: true, signal: connecting });
+        connecting.addEventListener('abort', () => reject(connecting.reason), { once: true });
+      });
+      return cdp;
+    } catch (error) {
+      ws.close();
+      throw error;
+    }
   }
   on(method, handler) {
     this.#handlers.set(method, handler);
   }
-  send(method, params = {}) {
+  async send(method, params = {}) {
+    signal.throwIfAborted();
+    if (this.ws.readyState !== WebSocket.OPEN) throw new Error('Chrome CDP socket is not open');
     const id = ++this.#id;
-    this.ws.send(JSON.stringify({ id, method, params }));
-    return new Promise((resolve, reject) => this.#pending.set(id, { resolve, reject, method }));
+    return new Promise((resolve, reject) => {
+      const finish = (error, value) => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
+        this.#pending.delete(id);
+        if (error) reject(error);
+        else resolve(value);
+      };
+      const abort = () => finish(signal.reason);
+      const timer = setTimeout(() => finish(new Error(`${method} timed out`)), CDP_TIMEOUT);
+      signal.addEventListener('abort', abort, { once: true });
+      this.#pending.set(id, (msg) =>
+        finish(msg.error && new Error(`${method} failed (CDP ${msg.error.code})`), msg.result),
+      );
+      try {
+        this.ws.send(JSON.stringify({ id, method, params }));
+      } catch {
+        finish(new Error(`Could not send ${method} to Chrome`));
+      }
+    });
   }
   async eval(expression) {
     const { result, exceptionDetails } = await this.send('Runtime.evaluate', {
@@ -79,12 +109,12 @@ class Cdp {
       awaitPromise: true,
       returnByValue: true,
     });
-    if (exceptionDetails) throw new Error(exceptionDetails.text);
+    if (exceptionDetails) throw new Error('Chrome page evaluation failed');
     return result.value;
   }
 }
 
-async function launchChrome() {
+function launchChrome() {
   const profile = mkdtempSync(join(tmpdir(), 'yedalio-chrome-'));
   const proc = spawn(
     args.chrome,
@@ -101,20 +131,50 @@ async function launchChrome() {
     ],
     { stdio: 'ignore' },
   );
-  const portFile = join(profile, 'DevToolsActivePort');
-  for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
-  const port = readFileSync(portFile, 'utf8').split('\n')[0];
-  const res = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' });
-  const target = await res.json();
-  const cdp = await Cdp.connect(target.webSocketDebuggerUrl);
-  const close = async () => {
-    cdp.ws.close();
-    const exited = new Promise((resolve) => proc.once('exit', resolve));
-    proc.kill();
-    await exited;
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  let cdp;
+  let closed = false;
+  proc.on('error', () => stop.abort(new Error('Could not launch or signal Chrome')));
+  const exited = new Promise((resolve) =>
+    proc.once('close', () => {
+      closed = true;
+      stop.abort(new Error('Chrome exited'));
+      resolve();
+    }),
+  );
+  const kill = (sig) => {
+    if (proc.pid && proc.exitCode === null && proc.signalCode === null && !closed) proc.kill(sig);
   };
-  return { cdp, close };
+  const connect = async () => {
+    const portFile = join(profile, 'DevToolsActivePort');
+    let port;
+    for (let i = 0; i < 100; i++) {
+      signal.throwIfAborted();
+      if (existsSync(portFile)) port = readFileSync(portFile, 'utf8').split('\n')[0];
+      if (port) break;
+      await sleep(100, undefined, { signal });
+    }
+    if (!/^\d+$/.test(port ?? '')) throw new Error('Chrome debugger did not start');
+    const res = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, {
+      method: 'PUT',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(CDP_TIMEOUT)]),
+    });
+    if (!res.ok) throw new Error(`Chrome debugger returned HTTP ${res.status}`);
+    const target = await res.json();
+    cdp = await Cdp.connect(target.webSocketDebuggerUrl);
+    return cdp;
+  };
+  const close = async () => {
+    cdp?.ws.close();
+    kill('SIGTERM');
+    await Promise.race([exited, sleep(2000, undefined, { ref: false })]);
+    if (!closed) {
+      kill('SIGKILL');
+      await Promise.race([exited, sleep(2000, undefined, { ref: false })]);
+    }
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (!closed) throw new Error('Chrome shutdown timed out');
+  };
+  return { connect, close, kill };
 }
 
 async function waitForText(cdp, texts, timeoutMs = 20000) {
@@ -122,16 +182,17 @@ async function waitForText(cdp, texts, timeoutMs = 20000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await cdp.eval(check)) return;
-    await sleep(250);
+    await sleep(250, undefined, { signal });
   }
   // Report only the route and missing markers: page text can hold private data.
   const missing = await cdp.eval(`(${JSON.stringify(texts)}).filter((t) => !document.body.innerText.includes(t))`);
-  const route = await cdp.eval('location.pathname + location.search');
+  const route = await cdp.eval('location.pathname');
   throw new Error(`Timed out on ${route} waiting for: ${missing.join(', ')}`);
 }
 
 async function navigate(cdp, path) {
-  await cdp.send('Page.navigate', { url: new URL(path, BASE).href });
+  const { errorText } = await cdp.send('Page.navigate', { url: new URL(path, BASE).href });
+  if (errorText) throw new Error('Chrome could not navigate to the screenshot page');
 }
 
 async function shoot(cdp, name, { path, session, waitFor }) {
@@ -148,125 +209,228 @@ async function shoot(cdp, name, { path, session, waitFor }) {
   if (!injected) throw new Error('Page left the trusted origin; session not injected');
   await navigate(cdp, path);
   await waitForText(cdp, waitFor);
-  await sleep(500);
+  await sleep(500, undefined, { signal });
   const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
   const file = join(args.out, `${name}.png`);
   writeFileSync(file, Buffer.from(data, 'base64'));
   console.log(`wrote ${file}`);
 }
 
-// Fixture rows served to the admin screen instead of live data.
+// The dashboard and admin show examples, never real booking notes.
 const PENDING_NAME = 'אורי גולן';
 const FIXTURE_TUTOR_NAME = 'מורה לצילום מסך';
 const FIXTURE_NOTE = 'היי, אשמח לשיעור הכנה לבגרות 5 יחידות במתמטיקה.';
-const ADMIN_FIXTURES = {
-  tutors: [
-    {
-      id: '00000000-0000-4000-8000-000000000001',
-      display_name: PENDING_NAME,
-      photo_url: null,
-      bio: 'מורה למתמטיקה ולפיזיקה, 6 שנות ניסיון.',
-      subjects: ['מתמטיקה', 'פיזיקה'],
-      levels: ['חטיבת ביניים', 'בגרויות'],
-      regions: ['תל אביב', 'אונליין'],
-      online: true,
-      in_person: true,
-      price_ils: 150,
-      status: 'pending',
-      is_demo: false,
-    },
-  ],
-  bookings: [
-    {
-      id: '00000000-0000-4000-8000-000000000002',
-      student_id: '00000000-0000-4000-8000-000000000003',
-      tutor_id: '00000000-0000-4000-8000-000000000004',
-      starts_at: new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString(),
-      note: FIXTURE_NOTE,
-      status: 'requested',
-      created_at: new Date().toISOString(),
-      tutors: { display_name: FIXTURE_TUTOR_NAME },
-    },
-  ],
+const TUTOR_FIELDS = {
+  display_name: FIXTURE_TUTOR_NAME,
+  photo_url: null,
+  bio: 'מורה למתמטיקה ולפיזיקה, 6 שנות ניסיון.',
+  subjects: ['מתמטיקה', 'פיזיקה'],
+  levels: ['חטיבת ביניים', 'בגרויות'],
+  regions: ['תל אביב', 'אונליין'],
+  online: true,
+  in_person: true,
+  price_ils: 150,
 };
+const pendingTutor = (id, name) => ({
+  ...TUTOR_FIELDS, id, display_name: name, status: 'pending', is_demo: false,
+});
 
-// Serves ADMIN_FIXTURES for tutor/booking reads and blocks every other REST
-// read except the caller's own profile (needed for the admin role check).
-async function serveAdminFixtures(cdp) {
-  cdp.on('Fetch.requestPaused', ({ requestId, request }) => {
-    const url = new URL(request.url);
-    const table = url.pathname.replace('/rest/v1/', '');
-    const cors = [
-      { name: 'Access-Control-Allow-Origin', value: ORIGIN },
-      { name: 'Access-Control-Allow-Headers', value: '*' },
-      { name: 'Access-Control-Allow-Methods', value: 'GET, OPTIONS' },
-    ];
-    if (request.method === 'OPTIONS') {
-      cdp.send('Fetch.fulfillRequest', { requestId, responseCode: 204, responseHeaders: cors });
-    } else if (table === 'profiles' && request.method === 'GET') {
-      cdp.send('Fetch.continueRequest', { requestId });
-    } else if (Object.hasOwn(ADMIN_FIXTURES, table) && request.method === 'GET') {
-      const rows = Number(url.searchParams.get('offset') ?? 0) > 0 ? [] : ADMIN_FIXTURES[table];
-      cdp.send('Fetch.fulfillRequest', {
-        requestId,
-        responseCode: 200,
-        responseHeaders: [...cors, { name: 'Content-Type', value: 'application/json' }],
-        body: Buffer.from(JSON.stringify(rows)).toString('base64'),
-      });
-    } else {
-      cdp.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
-    }
-  });
-  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: `${SUPABASE_URL}/rest/v1/*` }] });
-}
-let chrome;
-try {
-  mkdirSync(args.out, { recursive: true });
-
-  const [adm, student, tutor] = await makeUsers([
-    ['admin'],
-    ['student'],
-    [
-      'tutor',
-      {
-        display_name: FIXTURE_TUTOR_NAME,
-        subjects: ['מתמטיקה', 'פיזיקה'],
-        levels: ['בגרויות'],
-        regions: ['מרכז'],
-      },
-    ],
-  ]);
-  const { error: privateError } = await tutor.client.from('tutor_private').insert({
-    tutor_id: tutor.id,
-    payment_url: 'https://payboxapp.com/screenshot',
-    email: tutor.email,
-  });
-  if (privateError) throw privateError;
-  const { error: approveError } = await adm.client.rpc('admin_set_tutor_status', {
-    p_tutor_id: tutor.id,
-    p_status: 'approved',
-  });
-  if (approveError) throw approveError;
-  const note = FIXTURE_NOTE;
-  const { error: bookingError } = await student.client.from('bookings').insert({
+// Only our throwaway users' role lookups can reach the live REST API.
+async function serveFixtures(cdp, demos, { adm, student, tutor }) {
+  const users = [adm.id, student.id, tutor.id].map((id) => `eq.${id}`);
+  const pending = pendingTutor('00000000-0000-4000-8000-000000000001', PENDING_NAME);
+  const dashboardTutor = pendingTutor(tutor.id, FIXTURE_TUTOR_NAME);
+  const booking = {
+    id: '00000000-0000-4000-8000-000000000002',
     student_id: student.id,
     tutor_id: tutor.id,
     starts_at: new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString(),
-    note,
+    note: FIXTURE_NOTE,
+    status: 'requested',
+    created_at: new Date().toISOString(),
+    tutors: { display_name: FIXTURE_TUTOR_NAME },
+  };
+  const cors = [
+    { name: 'Access-Control-Allow-Origin', value: ORIGIN },
+    { name: 'Access-Control-Allow-Headers', value: '*' },
+    { name: 'Access-Control-Allow-Methods', value: 'GET, OPTIONS' },
+  ];
+  cdp.on('Fetch.requestPaused', async ({ requestId, request }) => {
+    const { pathname, searchParams: params } = new URL(request.url);
+    const id = params.get('id');
+    const status = params.get('status');
+    const offset = Number(params.get('offset') ?? 0);
+    let rows;
+    if (request.method === 'OPTIONS') {
+      await cdp.send('Fetch.fulfillRequest', { requestId, responseCode: 204, responseHeaders: cors });
+      return;
+    }
+    if (request.method === 'GET') {
+      if (pathname === '/rest/v1/profiles' && users.includes(id) && params.get('select') === 'role') {
+        await cdp.send('Fetch.continueRequest', { requestId });
+        return;
+      }
+      if (pathname === '/rest/v1/tutors') {
+        if (id) rows = [...demos, dashboardTutor].filter((row) => id === `eq.${row.id}`);
+        else if (status === 'eq.pending') rows = [pending];
+        else if (status === 'eq.approved') {
+          // Emulate an API cap below the requested page size.
+          const limit = Math.min(3, Number(params.get('limit') ?? 3));
+          rows = demos.slice(offset, offset + limit);
+        }
+      }
+      if (pathname === '/rest/v1/bookings') {
+        const tutorFilter = params.get('tutor_id');
+        rows = offset === 0 && (!tutorFilter || tutorFilter === `eq.${tutor.id}`) ? [booking] : [];
+      }
+    }
+    if (!rows) {
+      await cdp.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
+      return;
+    }
+    await cdp.send('Fetch.fulfillRequest', {
+      requestId,
+      responseCode: 200,
+      responseHeaders: [...cors, { name: 'Content-Type', value: 'application/json' }],
+      body: Buffer.from(JSON.stringify(rows)).toString('base64'),
+    });
   });
-  if (bookingError) throw bookingError;
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: `${SUPABASE_URL}/rest/v1/*` }] });
+}
+// Exclusive to screenshots. The old test-<role> prefix was shared with RLS,
+// so it is not safe for a screenshot sweep.
+const SCREENSHOT_EMAIL = /^test-screenshot-(admin|student|tutor)-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}@example\.com$/;
+const created = new Set();
+let admin;
+let chrome;
+let creating;
+let closing;
 
-  const { data: demo, error: demoError } = await anonClient()
+async function findScreenshotUsers() {
+  const ids = [];
+  // Collect before deleting, so later pages do not shift under the scan.
+  for (let page = 1; ; page++) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 100 });
+    if (error) throw new Error(`Could not list screenshot users (HTTP ${error.status ?? 'unknown'})`);
+    for (const user of data.users) if (SCREENSHOT_EMAIL.test(user.email ?? '')) ids.push(user.id);
+    if (data.users.length < 100) return ids;
+  }
+}
+
+async function deleteUsers(ids) {
+  let failures = 0;
+  for (const id of ids) {
+    try {
+      const { error } = await admin.auth.admin.deleteUser(id);
+      if (error && error.status !== 404) failures++;
+      else created.delete(id);
+    } catch {
+      failures++;
+    }
+  }
+  if (failures) throw new Error(`Failed to delete ${failures} screenshot users`);
+}
+
+async function makeUser(role) {
+  signal.throwIfAborted();
+  const email = `test-screenshot-${role}-${randomUUID()}@example.com`;
+  const { data, error } = await admin.auth.admin.createUser({ email, email_confirm: true });
+  if (error) throw new Error(`Could not create screenshot ${role} (HTTP ${error.status ?? 'unknown'})`);
+  const id = data.user.id;
+  created.add(id);
+  signal.throwIfAborted();
+  if (role === 'admin') {
+    const { error } = await admin.from('profiles').update({ role }).eq('id', id);
+    if (error) throw new Error('Could not set screenshot admin role');
+  }
+  let auth;
+  try {
+    auth = await signInAs(admin, email);
+  } catch {
+    throw new Error(`Could not sign in as screenshot ${role}`);
+  }
+  signal.throwIfAborted();
+  if (role === 'tutor') {
+    const { error } = await auth.client.from('tutors').insert({ id, ...TUTOR_FIELDS });
+    if (error) throw new Error('Could not create pending screenshot tutor');
+  }
+  return { id, session: auth.session };
+}
+
+async function makeScreenshotUsers() {
+  const student = await makeUser('student');
+  const tutor = await makeUser('tutor');
+  const adm = await makeUser('admin');
+  return { student, tutor, adm };
+}
+
+function cleanup() {
+  return closing ??= (async () => {
+    const results = await Promise.allSettled([
+      chrome?.close(),
+      (async () => {
+        if (!creating) return;
+        // A signal can arrive while a create request is still in flight.
+        // Let it settle before looking up or deleting users.
+        const [creation] = await Promise.allSettled([creating]);
+        try {
+          if (creation.status === 'rejected') {
+            for (const id of await findScreenshotUsers()) created.add(id);
+          }
+        } finally {
+          const count = created.size;
+          await deleteUsers(created);
+          console.log(`Deleted ${count} screenshot users`);
+        }
+      })(),
+    ]);
+    for (const result of results) {
+      if (result.status === 'rejected') reportFailure(result.reason);
+    }
+  })();
+}
+
+function reportFailure(error) {
+  console.error(`Screenshots: ${error.message}`);
+  process.exitCode ||= 1;
+}
+
+for (const [name, code] of [['SIGHUP', 129], ['SIGINT', 130], ['SIGTERM', 143]]) {
+  process.on(name, () => {
+    if (!process.exitCode) console.error(`Screenshots: interrupted by ${name}`);
+    process.exitCode ||= code;
+    stop.abort(new Error(`Interrupted by ${name}`));
+    void cleanup();
+  });
+}
+// Asynchronous cleanup must run before exit; exit itself is synchronous.
+process.once('beforeExit', () => void cleanup());
+process.once('exit', () => chrome?.kill('SIGKILL'));
+
+try {
+  admin = adminClient();
+  const leftovers = await findScreenshotUsers();
+  await deleteUsers(leftovers);
+  console.log(`Removed ${leftovers.length} leftover screenshot users`);
+  signal.throwIfAborted();
+  mkdirSync(args.out, { recursive: true });
+  const { data: demos, error: demoError } = await anonClient()
     .from('tutors')
-    .select('id, display_name')
+    .select('id, display_name, photo_url, bio, subjects, levels, regions, online, in_person, price_ils, status, is_demo')
     .eq('is_demo', true)
-    .order('created_at')
-    .limit(1)
-    .single();
-  if (demoError) throw demoError;
+    .eq('status', 'approved')
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false });
+  if (demoError) throw new Error('Could not load real demo tutors');
+  if (demos.length !== 9) throw new Error(`Expected 9 approved demo tutors, got ${demos.length}`);
+  const [demo] = demos;
 
-  chrome = await launchChrome();
-  const { cdp } = chrome;
+  signal.throwIfAborted();
+  chrome = launchChrome();
+  const cdp = await chrome.connect();
+  creating = makeScreenshotUsers();
+  const users = await creating;
+  const { adm, student, tutor } = users;
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
   await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -276,7 +440,8 @@ try {
     mobile: true,
   });
 
-  await shoot(cdp, '1-browse', { path: '', waitFor: ['נמצאו', 'אזור', '(דמו)'] });
+  await serveFixtures(cdp, demos, users);
+  await shoot(cdp, '1-browse', { path: '', waitFor: ['נמצאו 9 מורים', ...demos.map((row) => row.display_name)] });
   await shoot(cdp, '2-tutor-profile', { path: `tutor?id=${demo.id}`, waitFor: [demo.display_name, '₪'] });
   await shoot(cdp, '3-booking-form', {
     path: `book?id=${demo.id}`,
@@ -286,18 +451,15 @@ try {
   await shoot(cdp, '4-tutor-dashboard', {
     path: 'dashboard',
     session: tutor.session,
-    waitFor: ['בקשות לשיעורים', note],
+    waitFor: ['הפרופיל ממתין לאישור מנהל.', 'בקשות לשיעורים', FIXTURE_NOTE],
   });
-  await serveAdminFixtures(cdp);
   await shoot(cdp, '5-admin-pending', {
     path: 'admin',
     session: adm.session,
     waitFor: ['מורים ממתינים לאישור', PENDING_NAME, FIXTURE_NOTE],
   });
+} catch (error) {
+  if (!process.exitCode) reportFailure(signal.aborted ? signal.reason : error);
 } finally {
-  try {
-    await chrome?.close();
-  } finally {
-    await cleanup();
-  }
+  await cleanup();
 }
