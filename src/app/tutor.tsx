@@ -22,14 +22,13 @@ export default function TutorProfile() {
   const { session } = useAuth();
   const [tutor, setTutor] = useState<Tutor | null | undefined>(undefined);
 
+  // Static HTML is rendered without query params, so the first client render
+  // must also be the loading state; a missing id resolves to "not found".
   useEffect(() => {
-    if (!id) return;
-    getTutor(id)
-      .then(setTutor)
-      .catch(() => setTutor(null));
+    (id ? getTutor(id) : Promise.resolve(null)).then(setTutor, () => setTutor(null));
   }, [id]);
 
-  if (!id || tutor === null) {
+  if (tutor === null) {
     return (
       <View style={ui.screen}>
         <Text style={ui.text}>המורה לא נמצא/ה.</Text>

@@ -22,10 +22,12 @@ export function formatDateTime(iso: string): string {
   return new Date(iso).toLocaleString('he-IL', { dateStyle: 'full', timeStyle: 'short' });
 }
 
-export function BookingCard({ booking, children }: { booking: Booking; children?: ReactNode }) {
+type Props = { booking: Booking; showTutor?: boolean; children?: ReactNode };
+
+export function BookingCard({ booking, showTutor = true, children }: Props) {
   return (
     <View style={ui.card}>
-      {booking.tutors ? <Text style={ui.heading}>{booking.tutors.display_name}</Text> : null}
+      {showTutor && booking.tutors ? <Text style={ui.heading}>{booking.tutors.display_name}</Text> : null}
       <Text style={ui.text}>{formatDateTime(booking.starts_at)}</Text>
       <Text style={ui.muted}>{booking.note}</Text>
       <Text style={[styles.status, { color: STATUS_COLOR[booking.status] }]}>

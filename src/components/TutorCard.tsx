@@ -13,7 +13,7 @@ export function modeLabel(t: Pick<Tutor, 'online' | 'in_person'>): string {
 export function TutorCard({ tutor }: { tutor: Tutor }) {
   return (
     <Link href={{ pathname: '/tutor', params: { id: tutor.id } }} asChild>
-      <Pressable style={[ui.card, styles.card]}>
+      <Pressable style={cardStyle}>
         {tutor.photo_url ? (
           <Image source={{ uri: tutor.photo_url }} style={styles.photo} />
         ) : (
@@ -44,3 +44,6 @@ const styles = StyleSheet.create({
   body: { flex: 1, gap: 2 },
   price: { fontSize: 15, fontWeight: '600', color: colors.text },
 });
+
+// Link asChild merges styles by object spread, so the child needs a flat style.
+const cardStyle = StyleSheet.flatten([ui.card, styles.card]);

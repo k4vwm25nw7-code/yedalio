@@ -72,7 +72,7 @@ export default function Dashboard() {
         {error ? <Text style={ui.error}>{error}</Text> : null}
         {bookings.length === 0 ? <Text style={ui.muted}>אין בקשות עדיין.</Text> : null}
         {bookings.map((b) => (
-          <BookingCard key={b.id} booking={b}>
+          <BookingCard key={b.id} booking={b} showTutor={false}>
             {canTransition(b.status, 'accepted') ? (
               <View style={ui.row}>
                 <Button title="אישור" onPress={() => respond(b.id, 'accepted')} busy={busyId === b.id} />
