@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails if tracked files contain, either in the working tree (including
-# unstaged edits) or in the index (staged content):
+# unstaged edits) or in the index (staged content), including binary files:
 #   - the service role key, db password or access token values (read from
 #     ~/.config/supabase-yedalio and $SUPABASE_ACCESS_TOKEN, never printed),
 #   - any Supabase personal access token (sbp_...),
@@ -46,7 +46,7 @@ scan() {
     printf '%s\n' "$SUPABASE_ACCESS_TOKEN" >>"$values"
   fi
   if [[ -s "$values" ]]; then
-    files="$(grep_tracked -I -l -F -f "$values")"
+    files="$(grep_tracked -a -l -F -f "$values")"
     if [[ -n "$files" ]]; then
       echo "Secret value (service role key / db password / access token) found in:" >&2
       echo "$files" >&2
@@ -57,7 +57,7 @@ scan() {
   fi
   rm -f "$values"
 
-  files="$(grep_tracked -I -l -E "$PAT_PATTERN")"
+  files="$(grep_tracked -a -l -E "$PAT_PATTERN")"
   if [[ -n "$files" ]]; then
     echo "Supabase access token (sbp_) found in:" >&2
     echo "$files" >&2
@@ -73,7 +73,7 @@ scan() {
       echo "service_role JWT found in: $file" >&2
       found=1
     fi
-  done < <(grep_tracked -I -o -E "$JWT_PATTERN")
+  done < <(grep_tracked -a -o -E "$JWT_PATTERN")
 
   return "$found"
 }
@@ -88,14 +88,19 @@ self_test() {
   local header payload
   header="$(b64url '{"alg":"HS256","typ":"JWT"}')"
 
-  # expect <want exit> <label> <staged content> [worktree content]
+  write_fixture() {
+    if [[ "$binary" == binary ]]; then printf '\0'; fi
+    printf '%s\n' "$1"
+  }
+
+  # expect <want exit> <label> <staged content> [worktree content] [binary]
   expect() {
-    local want="$1" label="$2" content="$3" got=0
+    local want="$1" label="$2" content="$3" got=0 binary="${5:-}"
     rm -rf "$tmp/repo" && mkdir "$tmp/repo"
     git -C "$tmp/repo" init -q
-    printf '%s\n' "$content" >"$tmp/repo/file.txt"
+    write_fixture "$content" >"$tmp/repo/file.txt"
     git -C "$tmp/repo" add file.txt
-    if (( $# > 3 )); then printf '%s\n' "$4" >"$tmp/repo/file.txt"; fi
+    if (( $# > 3 )); then write_fixture "$4" >"$tmp/repo/file.txt"; fi
     (CONFIG_DIR="$tmp/config" SUPABASE_ACCESS_TOKEN='' scan "$tmp/repo") 2>/dev/null || got=1
     if [[ "$got" == "$want" ]]; then
       echo "ok   - $label"
@@ -105,9 +110,9 @@ self_test() {
     fi
   }
 
-  payload="$(b64url '{"iss":"supabase","role":"service_role"}')"
+  local service_jwt="${header}.$(b64url '{"iss":"supabase","role":"service_role"}').c2lnbmF0dXJl"
   expect 1 "detects an sbp_ token" "token = sb""p_0123456789abcdef0123456789abcdef01234567"
-  expect 1 "detects a service_role JWT" "key = ${header}.${payload}.c2lnbmF0dXJl"
+  expect 1 "detects a service_role JWT" "key = $service_jwt"
   payload="$(b64url '{"iss":"supabase","role":"anon"}')"
   expect 0 "allows an anon JWT" "key = ${header}.${payload}.c2lnbmF0dXJl"
   expect 1 "detects a known secret value" "password = $(cat "$tmp/config/db-password")"
@@ -115,6 +120,10 @@ self_test() {
   local pat="token = sb""p_0123456789abcdef0123456789abcdef01234567"
   expect 1 "detects a token in an unstaged edit to a tracked file" "nothing to see here" "$pat"
   expect 1 "detects a staged token that the worktree no longer has" "$pat" "nothing to see here"
+  expect 1 "detects a token in a staged binary file" "$pat" "clean" binary
+  expect 1 "detects a service_role JWT in a worktree binary file" "clean" "$service_jwt" binary
+  expect 1 "detects a known value in a staged binary file" "$(cat "$tmp/config/db-password")" "clean" binary
+  expect 0 "allows a clean binary file" "clean" "clean" binary
   return "$status"
 }
 
