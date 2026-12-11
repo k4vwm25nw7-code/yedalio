@@ -4,48 +4,16 @@ import { describe, it } from 'node:test';
 
 import {
   canTransition,
-  filterTutors,
   LEVELS,
   parseDateTime,
   REGIONS,
   SUBJECTS,
   normalizePaymentUrl,
+  parseMaxPrice,
+  pgArrayLiteral,
+  tutorQueryFilters,
   validateBooking,
-  type Tutor,
 } from '../../src/lib/domain.ts';
-
-function tutor(over: Partial<Tutor> & { id: string }): Tutor {
-  return {
-    display_name: over.id,
-    photo_url: null,
-    bio: '',
-    subjects: [],
-    levels: [],
-    regions: [],
-    online: false,
-    in_person: false,
-    price_ils: 100,
-    status: 'approved',
-    is_demo: false,
-    ...over,
-  };
-}
-
-const tutors = [
-  tutor({ id: 'a', regions: ['צפון'], levels: ['יסודי'], subjects: ['מתמטיקה'], online: true, price_ils: 80 }),
-  tutor({ id: 'b', regions: ['מרכז'], levels: ['בגרויות'], subjects: ['פיזיקה'], in_person: true, price_ils: 150 }),
-  tutor({
-    id: 'c',
-    regions: ['צפון', 'חיפה'],
-    levels: ['בגרויות', 'פסיכומטרי'],
-    subjects: ['מתמטיקה', 'פסיכומטרי כמותי'],
-    online: true,
-    in_person: true,
-    price_ils: 200,
-  }),
-];
-
-const ids = (list: Tutor[]) => list.map((t) => t.id);
 
 describe('constants', () => {
   it('has the 8 regions, 4 levels and 15 subjects from the spec', () => {
@@ -55,34 +23,58 @@ describe('constants', () => {
   });
 });
 
-describe('filterTutors', () => {
-  it('returns everyone with no filters', () => {
-    assert.deepEqual(ids(filterTutors(tutors, {})), ['a', 'b', 'c']);
+describe('pgArrayLiteral', () => {
+  it('quotes every element', () => {
+    assert.equal(pgArrayLiteral(['מתמטיקה']), '{"מתמטיקה"}');
+    assert.equal(pgArrayLiteral(['תל אביב', 'a,b']), '{"תל אביב","a,b"}');
   });
-  it('filters by region', () => {
-    assert.deepEqual(ids(filterTutors(tutors, { region: 'צפון' })), ['a', 'c']);
-    assert.deepEqual(ids(filterTutors(tutors, { region: 'דרום' })), []);
+  it('escapes quotes and backslashes', () => {
+    assert.equal(pgArrayLiteral(['תנ"ך']), '{"תנ\\"ך"}');
+    assert.equal(pgArrayLiteral(['a\\b']), '{"a\\\\b"}');
   });
-  it('filters by level', () => {
-    assert.deepEqual(ids(filterTutors(tutors, { level: 'בגרויות' })), ['b', 'c']);
+});
+
+describe('tutorQueryFilters', () => {
+  it('returns no filters when nothing is selected', () => {
+    assert.deepEqual(tutorQueryFilters({}), []);
   });
-  it('filters by subject', () => {
-    assert.deepEqual(ids(filterTutors(tutors, { subject: 'מתמטיקה' })), ['a', 'c']);
+  it('uses array containment for region, level and subject', () => {
+    assert.deepEqual(tutorQueryFilters({ region: 'תל אביב', level: 'בגרויות', subject: 'תנ"ך' }), [
+      { column: 'regions', operator: 'cs', value: '{"תל אביב"}' },
+      { column: 'levels', operator: 'cs', value: '{"בגרויות"}' },
+      { column: 'subjects', operator: 'cs', value: '{"תנ\\"ך"}' },
+    ]);
   });
-  it('filters by online / in-person', () => {
-    assert.deepEqual(ids(filterTutors(tutors, { mode: 'online' })), ['a', 'c']);
-    assert.deepEqual(ids(filterTutors(tutors, { mode: 'in_person' })), ['b', 'c']);
+  it('filters by teaching mode', () => {
+    assert.deepEqual(tutorQueryFilters({ mode: 'online' }), [{ column: 'online', operator: 'eq', value: 'true' }]);
+    assert.deepEqual(tutorQueryFilters({ mode: 'in_person' }), [
+      { column: 'in_person', operator: 'eq', value: 'true' },
+    ]);
   });
-  it('filters by max price, inclusive', () => {
-    assert.deepEqual(ids(filterTutors(tutors, { maxPrice: 150 })), ['a', 'b']);
-    assert.deepEqual(ids(filterTutors(tutors, { maxPrice: 79 })), []);
+  it('caps the price inclusively', () => {
+    assert.deepEqual(tutorQueryFilters({ maxPrice: 150 }), [{ column: 'price_ils', operator: 'lte', value: '150' }]);
   });
-  it('combines filters', () => {
-    assert.deepEqual(
-      ids(filterTutors(tutors, { region: 'צפון', subject: 'מתמטיקה', mode: 'in_person', maxPrice: 250 })),
-      ['c'],
+  it('combines all filters', () => {
+    assert.equal(
+      tutorQueryFilters({ region: 'צפון', level: 'יסודי', subject: 'מתמטיקה', mode: 'online', maxPrice: 1 }).length,
+      5,
     );
-    assert.deepEqual(ids(filterTutors(tutors, { region: 'צפון', maxPrice: 100, level: 'בגרויות' })), []);
+  });
+});
+
+describe('parseMaxPrice', () => {
+  it('converts positive limits to the equivalent PostgreSQL integer bound', () => {
+    assert.equal(parseMaxPrice('150'), 150);
+    assert.equal(parseMaxPrice(' 80 '), 80);
+    assert.equal(parseMaxPrice('150.75'), 150);
+    assert.equal(parseMaxPrice('0.5'), 0);
+    assert.equal(parseMaxPrice('1e3'), 1000);
+    assert.equal(parseMaxPrice('99999999999'), 2_147_483_647);
+  });
+  it('treats empty, nonpositive and invalid input as no limit', () => {
+    for (const input of ['', '  ', '0', '-5', 'abc', 'Infinity', '1e999']) {
+      assert.equal(parseMaxPrice(input), undefined, input);
+    }
   });
 });
 

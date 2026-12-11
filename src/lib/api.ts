@@ -1,5 +1,5 @@
 
-import type { BookingStatus, Tutor, TutorStatus } from './domain';
+import { tutorQueryFilters, type BookingStatus, type Tutor, type TutorFilters, type TutorStatus } from './domain';
 import { getSupabase } from './supabase';
 
 export type Role = 'student' | 'tutor' | 'admin';
@@ -48,17 +48,6 @@ export async function getMyRole(userId: string): Promise<Role> {
     await getSupabase().from('profiles').select('role').eq('id', userId).single<{ role: Role }>(),
   );
   return row.role;
-}
-
-export async function listApprovedTutors(): Promise<Tutor[]> {
-  return check(
-    await getSupabase()
-      .from('tutors')
-      .select(TUTOR_COLUMNS)
-      .eq('status', 'approved')
-      .order('created_at', { ascending: false })
-      .returns<Tutor[]>(),
-  );
 }
 
 export async function getTutor(id: string): Promise<Tutor | null> {
@@ -126,6 +115,28 @@ export async function createBooking(input: {
 }
 
 const PAGE_SIZE = 1000;
+
+// Filters on the server and pages until an empty page (see listBookings);
+// id breaks created_at ties so the order is stable across pages.
+export async function listApprovedTutors(filters: TutorFilters, signal: AbortSignal): Promise<Tutor[]> {
+  const all: Tutor[] = [];
+  const clauses = tutorQueryFilters(filters);
+  for (;;) {
+    signal.throwIfAborted();
+    let query = getSupabase().from('tutors').select(TUTOR_COLUMNS).eq('status', 'approved');
+    for (const f of clauses) query = query.filter(f.column, f.operator, f.value);
+    const page = check(
+      await query
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(all.length, all.length + PAGE_SIZE - 1)
+        .abortSignal(signal)
+        .returns<Tutor[]>(),
+    );
+    if (page.length === 0) return all;
+    all.push(...page);
+  }
+}
 
 // Pages until an empty page, so a server row cap below PAGE_SIZE cannot truncate
 // the list; id breaks starts_at ties to keep the order stable across pages.

@@ -66,16 +66,30 @@ export type TutorFilters = {
   maxPrice?: number;
 };
 
-export function filterTutors<T extends Tutor>(tutors: readonly T[], f: TutorFilters): T[] {
-  return tutors.filter(
-    (t) =>
-      (!f.region || t.regions.includes(f.region)) &&
-      (!f.level || t.levels.includes(f.level)) &&
-      (!f.subject || t.subjects.includes(f.subject)) &&
-      (f.mode !== 'online' || t.online) &&
-      (f.mode !== 'in_person' || t.in_person) &&
-      (f.maxPrice === undefined || t.price_ils <= f.maxPrice),
-  );
+// A PostgREST filter: `column=operator.value` in the query string.
+export type QueryFilter = { column: string; operator: 'cs' | 'eq' | 'lte'; value: string };
+
+// Postgres array literal with every element quoted, so spaces, commas, braces
+// and quotes (e.g. 'תנ"ך') survive as one element.
+export function pgArrayLiteral(values: readonly string[]): string {
+  return `{${values.map((v) => `"${v.replace(/[\\"]/g, '\\$&')}"`).join(',')}}`;
+}
+
+// Server-side browse filters for the tutors table.
+export function tutorQueryFilters(f: TutorFilters): QueryFilter[] {
+  const out: QueryFilter[] = [];
+  if (f.region) out.push({ column: 'regions', operator: 'cs', value: pgArrayLiteral([f.region]) });
+  if (f.level) out.push({ column: 'levels', operator: 'cs', value: pgArrayLiteral([f.level]) });
+  if (f.subject) out.push({ column: 'subjects', operator: 'cs', value: pgArrayLiteral([f.subject]) });
+  if (f.mode) out.push({ column: f.mode, operator: 'eq', value: 'true' });
+  if (f.maxPrice !== undefined) out.push({ column: 'price_ils', operator: 'lte', value: String(f.maxPrice) });
+  return out;
+}
+
+// Prices are stored as PostgreSQL integers; round down for an inclusive cap.
+export function parseMaxPrice(input: string): number | undefined {
+  const n = Number(input);
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 2_147_483_647) : undefined;
 }
 
 // Parses "YYYY-MM-DD" + "HH:MM" as local time. Returns null for invalid input.

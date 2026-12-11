@@ -6,18 +6,18 @@ import { Field } from '@/components/Field';
 import { TutorCard } from '@/components/TutorCard';
 import { ui } from '@/components/theme';
 import { listApprovedTutors } from '@/lib/api';
-import { filterTutors, LEVELS, REGIONS, SUBJECTS, type Tutor, type TutorFilters } from '@/lib/domain';
+import { LEVELS, parseMaxPrice, REGIONS, SUBJECTS, type Tutor, type TutorFilters } from '@/lib/domain';
 
-function ChipRow({
+function ChipRow<T extends string>({
   label,
   options,
   value,
   onChange,
 }: {
   label: string;
-  options: readonly { value: string; label: string }[];
-  value: string | undefined;
-  onChange: (v: string | undefined) => void;
+  options: readonly { value: T; label: string }[];
+  value: T | undefined;
+  onChange: (v: T | undefined) => void;
 }) {
   return (
     <View style={styles.filter}>
@@ -43,28 +43,34 @@ const MODES = [
 ] as const;
 
 export default function Browse() {
-  const [tutors, setTutors] = useState<Tutor[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [filters, setFilters] = useState<TutorFilters>({});
   const [maxPrice, setMaxPrice] = useState('');
+  const price = parseMaxPrice(maxPrice);
+  const query = useMemo(() => ({ ...filters, maxPrice: price }), [filters, price]);
+  // Results are tagged with the query they answer; anything else counts as loading.
+  const [result, setResult] = useState<{ query: TutorFilters; tutors?: Tutor[] } | null>(null);
+  const current = result?.query === query ? result : null;
+  const tutors = current?.tutors ?? null;
+  const error = current && !tutors ? 'לא הצלחנו לטעון את רשימת המורים' : null;
 
+  // Refetches when the filters change (price after a short pause in typing);
+  // a superseded request's result is discarded.
   useEffect(() => {
-    listApprovedTutors()
-      .then(setTutors)
-      .catch(() => setError('לא הצלחנו לטעון את רשימת המורים'));
-  }, []);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = setTimeout(() => {
+      listApprovedTutors(query, signal).then(
+        (list) => !signal.aborted && setResult({ query, tutors: list }),
+        () => !signal.aborted && setResult({ query }),
+      );
+    }, 250);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [query]);
 
-  const price = Number(maxPrice);
-  const visible = useMemo(
-    () =>
-      filterTutors(tutors ?? [], {
-        ...filters,
-        maxPrice: maxPrice.trim() && price > 0 ? price : undefined,
-      }),
-    [tutors, filters, maxPrice, price],
-  );
-
-  const set = (key: keyof TutorFilters) => (v: string | undefined) =>
+  const set = <K extends keyof TutorFilters>(key: K) => (v: TutorFilters[K]) =>
     setFilters((f) => ({ ...f, [key]: v }));
 
   return (
@@ -84,8 +90,8 @@ export default function Browse() {
         />
         {error ? <Text style={ui.error}>{error}</Text> : null}
         {!tutors && !error ? <ActivityIndicator /> : null}
-        {tutors ? <Text style={ui.muted}>נמצאו {visible.length} מורים</Text> : null}
-        {visible.map((t) => (
+        {tutors ? <Text style={ui.muted}>נמצאו {tutors.length} מורים</Text> : null}
+        {tutors?.map((t) => (
           <TutorCard key={t.id} tutor={t} />
         ))}
       </View>
