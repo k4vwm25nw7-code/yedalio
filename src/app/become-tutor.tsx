@@ -158,7 +158,6 @@ export default function BecomeTutor() {
           phone: form.phone.trim() || null,
           email: form.email.trim() || null,
         },
-        status !== null,
       );
       setStatus((s) => s ?? 'pending');
       setSaved(true);

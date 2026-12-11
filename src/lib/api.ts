@@ -88,21 +88,25 @@ export async function listTutorPrivate(tutorIds: string[]): Promise<TutorPrivate
   );
 }
 
-// Inserts on first save, updates afterwards (column grants forbid upserting id).
+// Inserts on first save, updates afterwards (column grants forbid upserting the key).
+// Existence is checked per table so a half-finished first save can be completed.
 export async function saveTutor(
   userId: string,
   tutor: TutorInput,
   priv: Omit<TutorPrivate, 'tutor_id'>,
-  exists: boolean,
 ): Promise<void> {
   const db = getSupabase();
-  if (exists) {
-    check(await db.from('tutors').update(tutor).eq('id', userId));
-    check(await db.from('tutor_private').update(priv).eq('tutor_id', userId));
-  } else {
-    check(await db.from('tutors').insert({ id: userId, ...tutor }));
-    check(await db.from('tutor_private').insert({ tutor_id: userId, ...priv }));
-  }
+  const [existingTutor, existingPrivate] = await Promise.all([getTutor(userId), getTutorPrivate(userId)]);
+  check(
+    existingTutor
+      ? await db.from('tutors').update(tutor).eq('id', userId)
+      : await db.from('tutors').insert({ id: userId, ...tutor }),
+  );
+  check(
+    existingPrivate
+      ? await db.from('tutor_private').update(priv).eq('tutor_id', userId)
+      : await db.from('tutor_private').insert({ tutor_id: userId, ...priv }),
+  );
 }
 
 export async function createBooking(input: {
