@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BookingCard } from '@/components/BookingCard';
@@ -13,31 +13,42 @@ import type { Tutor, TutorStatus } from '@/lib/domain';
 const fetchAdminData = () => Promise.all([listPendingTutors(), listBookings({})]);
 
 export default function Admin() {
-  const { session, role, loading } = useAuth();
-  const isAdmin = role === 'admin';
-  const [pending, setPending] = useState<Tutor[] | null>(null);
-  const [bookings, setBookings] = useState<Booking[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-
-  const apply = ([tutors, all]: [Tutor[], Booking[]]) => {
-    setPending(tutors);
-    setBookings(all);
-  };
-
-  useEffect(() => {
-    if (isAdmin) fetchAdminData().then(apply, () => setError('הטעינה נכשלה'));
-  }, [isAdmin]);
-
+  const { session, role, roleLoading, loading } = useAuth();
   if (loading) return null;
   if (!session) return <SignInPrompt message="עמוד הניהול דורש התחברות." />;
-  if (!isAdmin) {
+  if (roleLoading) return <ActivityIndicator style={styles.loading} />;
+  if (role !== 'admin') {
     return (
       <View style={ui.screen}>
         <Text style={ui.text}>אין לך הרשאה לעמוד זה.</Text>
       </View>
     );
   }
+  // Mounted only while the current user is a confirmed admin and keyed by user,
+  // so losing the role, signing out or switching accounts discards all admin data.
+  return <AdminPanel key={session.user.id} />;
+}
+
+function AdminPanel() {
+  const [pending, setPending] = useState<Tutor[] | null>(null);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const mounted = useRef(true);
+
+  const apply = ([tutors, all]: [Tutor[], Booking[]]) => {
+    if (!mounted.current) return;
+    setPending(tutors);
+    setBookings(all);
+  };
+
+  useEffect(() => {
+    mounted.current = true;
+    fetchAdminData().then(apply, () => mounted.current && setError('הטעינה נכשלה'));
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   async function decide(id: string, status: TutorStatus) {
     setBusyId(id);
@@ -46,9 +57,9 @@ export default function Admin() {
       await adminSetTutorStatus(id, status);
       apply(await fetchAdminData());
     } catch {
-      setError('העדכון נכשל.');
+      if (mounted.current) setError('העדכון נכשל.');
     } finally {
-      setBusyId(null);
+      if (mounted.current) setBusyId(null);
     }
   }
 
@@ -84,5 +95,6 @@ export default function Admin() {
 }
 
 const styles = StyleSheet.create({
+  loading: { marginTop: 32 },
   pending: { gap: 8 },
 });
