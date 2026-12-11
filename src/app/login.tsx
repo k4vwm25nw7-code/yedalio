@@ -46,7 +46,7 @@ export default function Login() {
       {sent ? (
         <>
           <Text style={ui.success}>שלחנו לך קישור התחברות למייל</Text>
-          <Text style={ui.muted}>פתחו את המייל ולחצו על הקישור כדי להתחבר. אפשר לסגור את הדף הזה.</Text>
+          <Text style={ui.muted}>פתחו את המייל ולחצו על הקישור כדי להתחבר. יש לפתוח את הקישור באותו דפדפן שבו ביקשתם אותו.</Text>
         </>
       ) : (
         <>

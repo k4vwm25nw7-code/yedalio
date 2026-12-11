@@ -10,7 +10,9 @@ let client: SupabaseClient | null = null;
 export function getSupabase(): SupabaseClient {
   client ??= createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     auth: {
-      flowType: 'implicit',
+      // PKCE binds the magic-link callback to the browser that requested it:
+      // the code can only be exchanged with the verifier stored there.
+      flowType: 'pkce',
       persistSession: isBrowser,
       autoRefreshToken: isBrowser,
       detectSessionInUrl: isBrowser,
@@ -20,5 +22,5 @@ export function getSupabase(): SupabaseClient {
 }
 
 // Create the client at load time in the browser so it reads the magic-link
-// tokens from the URL hash before the router can rewrite the URL.
+// code from the URL before the router can rewrite the URL.
 if (isBrowser) getSupabase();
