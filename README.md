@@ -1,56 +1,79 @@
-# Welcome to your Expo app 👋
+# Yedalio (ידעליו)
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+A Hebrew, mobile-first marketplace that connects Israeli students and parents with private tutors.
 
-## Get started
+- Anyone can browse admin-approved tutors and filter by region, level, subject, online/in-person and max hourly price.
+- Signed-in students send a booking request (date, time, short note).
+- Tutors accept or decline it in their dashboard. After accept, the student sees the tutor's PayBox/Bit payment link and contact details. Payment happens outside the app.
+- New tutors stay pending until an admin approves them.
 
-1. Install dependencies
+It is an Expo (SDK 58) + expo-router static web export, installable as a PWA, backed by Supabase (auth by email magic link, Postgres with RLS).
 
-   ```bash
-   npm install
-   ```
+Live: https://k4vwm25nw7-code.github.io/yedalio/
 
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## Run locally
 
 ```bash
-npm run reset-project
+npm install          # also installs the pre-push secret check (.githooks)
+npm run web          # expo dev server; open http://localhost:8081/yedalio/
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+Magic links redirect to the URL that requested them. The Supabase auth allow-list contains the GitHub Pages URL and `http://localhost:8081/**`.
 
-### Other setup steps
+## Build and deploy
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+```bash
+npm run build:web    # static export to dist/ (+ 404.html fallback)
+```
 
-## Learn more
+Pushing to `main` runs `.github/workflows/deploy.yml`, which type-checks, lints, runs unit tests and the secret scan, builds, and deploys `dist/` to GitHub Pages with `upload-pages-artifact` + `deploy-pages`. In the repo settings, Pages source must be "GitHub Actions".
 
-To learn more about developing your project with Expo, look at the following resources:
+To preview the export under the real base path:
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+```bash
+mkdir -p /tmp/site && rm -rf /tmp/site/yedalio && cp -r dist /tmp/site/yedalio
+npx serve /tmp/site -l 3000     # http://localhost:3000/yedalio/
+```
 
-## Join the community
+## Database
 
-Join our community of developers creating universal apps.
+Migrations live in `supabase/migrations/`. Apply new ones to the live project through the Supabase Management API:
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+```bash
+export SUPABASE_ACCESS_TOKEN=...   # personal access token, never commit it
+npm run db:apply                   # records each file in supabase_migrations.schema_migrations
+```
+
+Re-running applies nothing. Never edit an applied migration; add a new numbered file.
+
+## Seed demo data
+
+```bash
+npm run seed    # 9 approved tutors named "... (דמו)" with is_demo=true; idempotent, sends no email
+```
+
+Scripts that need the service role key read it at runtime from `~/.config/supabase-yedalio/service-role-key`. Set `SUPABASE_SERVICE_ROLE_KEY_FILE` to use another path.
+
+## Make an admin
+
+```bash
+node scripts/make-admin.mjs someone@example.com
+```
+
+This creates the user if missing (confirmed, so no email is sent) and sets `role = 'admin'`.
+
+## Tests
+
+```bash
+npx tsc --noEmit && npx expo lint
+npm test                 # unit: filters, booking validation, payment URL allow-list, status transitions
+npm run test:rls         # live RLS tests; creates and deletes throwaway users
+npm run check-secrets    # scans the git index for secrets
+bash scripts/check-secrets.sh --self-test
+```
+
+Screenshots (headless Chrome, 390x844 @2x) of browse, tutor profile, booking form, tutor dashboard and admin list:
+
+```bash
+node scripts/screenshots.mjs --url http://localhost:3000/yedalio/ [--out DIR]
+```
