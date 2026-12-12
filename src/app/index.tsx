@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Image, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -148,6 +149,13 @@ export default function Browse() {
       clearTimeout(timer);
     };
   }, [query, attempt]);
+
+  useEffect(() => {
+    if (!tutors?.length) return;
+    for (const t of tutors.slice(0, 8)) {
+      router.prefetch({ pathname: '/tutor', params: { id: t.id } });
+    }
+  }, [tutors]);
 
   const set = <K extends keyof TutorFilters>(key: K) => (v: TutorFilters[K]) =>
     setFilters((f) => ({ ...f, [key]: v }));

@@ -288,8 +288,7 @@ function TutorProfile({ id }: { id?: string }) {
   const fetchFade = useSharedValue(0);
 
   const avatarRef = useRef<ComponentRef<typeof View>>(null);
-  const nameRef = useRef<ComponentRef<typeof Text>>(null);
-  const layoutPending = useRef({ avatar: false, name: false });
+  const nameRef = useRef<ComponentRef<typeof View>>(null);
   const layoutSynced = useRef(!hasExpand);
 
   const scrollY = useSharedValue(0);
@@ -347,14 +346,11 @@ function TutorProfile({ id }: { id?: string }) {
     router.back();
   }, []);
 
-  function onHeroPieceLayout(part: 'avatar' | 'name') {
-    layoutPending.current[part] = true;
+  function onHeroPieceLayout() {
     if (!expandOrigin || layoutSynced.current) return;
-    if (!layoutPending.current.avatar || !layoutPending.current.name) return;
     const avatarRect = rectOf(avatarRef.current);
     const nameRect = rectOf(nameRef.current);
     if (!avatarRect || !nameRect) return;
-    if (layoutSynced.current) return;
     layoutSynced.current = true;
     applyFlight(flightAvatar(expandOrigin.avatar, avatarRect), {
       dx: avatarDx,
@@ -482,20 +478,26 @@ function TutorProfile({ id }: { id?: string }) {
                 styles.heroInner,
                 { paddingTop: top + BAR_HEIGHT + space.md, paddingBottom: radius.xl + space.md },
               ]}>
-              <Animated.View style={[styles.heroFlightAvatar, avatarFlight]}>
-                <View ref={avatarRef} onLayout={() => onHeroPieceLayout('avatar')} collapsable={false}>
+              <View
+                ref={avatarRef}
+                onLayout={onHeroPieceLayout}
+                collapsable={false}
+                style={styles.heroAvatarSlot}>
+                <Animated.View style={[styles.heroFlightAvatar, avatarFlight]}>
                   <Avatar tutor={heroTutor} size={HERO_AVATAR} />
-                </View>
-              </Animated.View>
+                </Animated.View>
+              </View>
               <Animated.View style={heroTitleStyle}>
-                <View style={styles.heroNameWrap} collapsable={false}>
-                  <Animated.Text
-                    ref={nameRef}
-                    role="heading"
-                    style={[styles.heroName, nameFlight]}
-                    onLayout={() => onHeroPieceLayout('name')}>
-                    {displayName}
-                  </Animated.Text>
+                <View
+                  ref={nameRef}
+                  style={styles.heroNameWrap}
+                  collapsable={false}
+                  onLayout={onHeroPieceLayout}>
+                  <Animated.View style={nameFlight}>
+                    <Text role="heading" style={styles.heroName}>
+                      {displayName}
+                    </Text>
+                  </Animated.View>
                 </View>
                 <Animated.View style={heroExtraFade}>
                   <HeroSubjects subjects={heroTutor.subjects} />
@@ -611,6 +613,7 @@ const styles = StyleSheet.create({
   hero: { overflow: 'hidden', backgroundColor: colors.background },
   stage: { ...StyleSheet.absoluteFill, backgroundColor: colors.brandDeep, backgroundImage: heroGradient },
   heroInner: { alignItems: 'center', paddingHorizontal: space.lg, gap: space.sm, transformOrigin: 'center top' },
+  heroAvatarSlot: { width: HERO_AVATAR, height: HERO_AVATAR },
   heroFlightAvatar: { transformOrigin: 'center center' },
   heroNameWrap: { alignSelf: 'center', maxWidth: '100%' },
   heroName: { ...type.title, color: colors.onPrimary, textAlign: 'center' },
