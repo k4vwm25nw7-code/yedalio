@@ -2,17 +2,21 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BookingCard, BookingCardSkeleton } from '@/components/BookingCard';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { ContactBlock } from '@/components/ContactBlock';
 import { Field } from '@/components/Field';
+import { NavMenu } from '@/components/NavMenu';
+import { PressableScale } from '@/components/PressableScale';
 import { Segmented } from '@/components/Segmented';
 import { SignInPrompt } from '@/components/SignInPrompt';
+import { Skeleton, useShimmer } from '@/components/Skeleton';
 import { SlotPicker } from '@/components/SlotPicker';
 import { EmptyState, ErrorState } from '@/components/States';
-import { colors, fonts, radius, space, type, ui } from '@/components/theme';
+import { colors, fonts, heroGradient, radius, space, type, ui } from '@/components/theme';
 import { useEnter } from '@/components/useEnter';
 import {
   addReview,
@@ -41,8 +45,14 @@ import { useNow } from '@/lib/useNow';
 
 export default function MyBookings() {
   const { session, loading } = useAuth();
-  if (loading) return null;
-  if (!session) return <SignInPrompt message="כדי לראות את השיעורים שלך יש להתחבר." />;
+  if (loading) return <Screen />;
+  if (!session) {
+    return (
+      <Screen>
+        <SignInPrompt message="כדי לראות את השיעורים שלך יש להתחבר." />
+      </Screen>
+    );
+  }
   // Keyed by user so switching accounts drops the previous user's private data.
   return <StudentBookings key={session.user.id} userId={session.user.id} />;
 }
@@ -139,22 +149,73 @@ function EnterItem({ index, children }: { index: number; children: ReactNode }) 
   return <Animated.View style={entering}>{children}</Animated.View>;
 }
 
-function Title({ subtitle }: { subtitle?: string }) {
+// Headerless like browse and the profile: a compact gradient hero with back
+// (to browse), the menu, the title and an optional summary, then the body.
+function Screen({ summary, children }: { summary?: ReactNode; children?: ReactNode }) {
+  const { top } = useSafeAreaInsets();
   return (
-    <View style={styles.title}>
-      <Text role="heading" style={styles.display}>
-        השיעורים שלי
-      </Text>
-      {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+    <ScrollView style={styles.page} showsVerticalScrollIndicator={false}>
+      <View style={[styles.hero, { paddingTop: top }]}>
+        <View style={styles.heroColumn}>
+          <View style={styles.barRow}>
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel="חזרה לחיפוש מורים"
+              onPress={() => router.dismissTo('/')}
+              style={styles.back}>
+              <Text style={styles.backGlyph}>›</Text>
+            </PressableScale>
+            <NavMenu />
+          </View>
+          <Text role="heading" style={styles.headline}>
+            השיעורים שלי
+          </Text>
+          {summary}
+        </View>
+      </View>
+      <View style={styles.body}>{children}</View>
+    </ScrollView>
+  );
+}
+
+function NextLessonSkeleton() {
+  const shimmer = useShimmer();
+  return (
+    <View style={styles.next} aria-hidden>
+      <View style={styles.nextText}>
+        <Skeleton shimmer={shimmer} onBrand style={styles.skeletonNextLabel} />
+        <Skeleton shimmer={shimmer} onBrand style={styles.skeletonNextWhen} />
+      </View>
     </View>
   );
 }
 
-// "השיעור הבא: יום שלישי 14/12, 16:00–17:00 עם דנה".
-function nextLessonLine(next: Booking | undefined): string | undefined {
-  if (!next) return undefined;
-  const when = `${formatDayLabel(jerusalemDay(new Date(next.starts_at)))}, ${formatTimeRange(next.starts_at, next.ends_at)}`;
-  return next.tutors ? `השיעור הבא: ${when} עם ${next.tutors.display_name}` : `השיעור הבא: ${when}`;
+// "השיעור הבא" with its day, time and tutor; tapping opens its card.
+function NextLesson({ next, onPress }: { next: Booking | undefined; onPress: () => void }) {
+  if (!next) {
+    return (
+      <View style={styles.next}>
+        <Text style={styles.nextWhen}>אין שיעורים קרובים</Text>
+      </View>
+    );
+  }
+  const when = formatDayLabel(jerusalemDay(new Date(next.starts_at)));
+  return (
+    <PressableScale accessibilityRole="button" onPress={onPress} style={styles.next}>
+      <View style={styles.nextText}>
+        <Text style={styles.nextLabel}>השיעור הבא</Text>
+        <Text style={styles.nextWhen} numberOfLines={1}>
+          {when} · {formatTimeRange(next.starts_at, next.ends_at)}
+        </Text>
+        {next.tutors ? (
+          <Text style={styles.nextLabel} numberOfLines={1}>
+            עם {next.tutors.display_name}
+          </Text>
+        ) : null}
+      </View>
+      <Text style={styles.nextChevron}>‹</Text>
+    </PressableScale>
+  );
 }
 
 const browseAction = { title: 'מציאת מורה', onPress: () => router.push('/') };
@@ -258,18 +319,15 @@ function StudentBookings({ userId }: { userId: string }) {
 
   if (!data || !now) {
     return (
-      <ScrollView>
-        <View style={styles.screen}>
-          <Title />
-          {loadErrorState ?? (
-            <View role="progressbar" aria-label="טוענים את השיעורים" style={styles.list}>
-              {[0, 1, 2].map((i) => (
-                <BookingCardSkeleton key={i} />
-              ))}
-            </View>
-          )}
-        </View>
-      </ScrollView>
+      <Screen summary={loadErrorState ? undefined : <NextLessonSkeleton />}>
+        {loadErrorState ?? (
+          <View role="progressbar" aria-label="טוענים את השיעורים" style={styles.list}>
+            {[0, 1, 2].map((i) => (
+              <BookingCardSkeleton key={i} />
+            ))}
+          </View>
+        )}
+      </Screen>
     );
   }
 
@@ -307,7 +365,7 @@ function StudentBookings({ userId }: { userId: string }) {
           ) : null}
           <Button
             title="ביטול השיעור"
-            variant="danger"
+            variant="destructive"
             onPress={() => cancel(b.id)}
             disabled={!changeable || busyId === b.id}
           />
@@ -352,50 +410,139 @@ function StudentBookings({ userId }: { userId: string }) {
   const list = tab === 'upcoming' ? upcoming : past;
 
   return (
-    <ScrollView>
-      <View style={styles.screen}>
-        <Title subtitle={nextLessonLine(upcoming[0])} />
-        <Segmented
-          label="השיעורים שלי"
-          options={[
-            { value: 'upcoming', label: upcoming.length ? `קרובים (${upcoming.length})` : 'קרובים' },
-            { value: 'past', label: past.length ? `עברו (${past.length})` : 'עברו' },
-          ]}
-          value={tab}
-          onChange={setTab}
+    <Screen
+      summary={
+        <NextLesson
+          next={upcoming[0]}
+          onPress={() => {
+            setTab('upcoming');
+            setExpandedId(upcoming[0].id);
+          }}
         />
-        {loadErrorState}
-        {error ? <Text style={ui.error}>{error}</Text> : null}
-        {list.length === 0 ? (
-          tab === 'upcoming' ? (
-            <EmptyState
-              title="אין שיעורים קרובים."
-              hint="בוחרים מורה, רואים מועדים פנויים וקובעים שיעור בכמה הקשות."
-              action={browseAction}
-            />
-          ) : (
-            <EmptyState title="אין עדיין שיעורים קודמים." hint="שיעורים שהסתיימו או בוטלו יופיעו כאן." action={browseAction} />
-          )
-        ) : null}
-        <View style={styles.list}>
-          {list.map((b, i) => (
-            <EnterItem key={`${tab}-${b.id}`} index={i}>
-              {tab === 'upcoming' ? renderUpcoming(b) : renderPast(b)}
-            </EnterItem>
-          ))}
-        </View>
+      }>
+      <Segmented
+        label="השיעורים שלי"
+        options={[
+          {
+            value: 'upcoming',
+            label: upcoming.length ? `קרובים (${upcoming.length})` : 'קרובים',
+          },
+          {
+            value: 'past',
+            label: past.length ? `עברו (${past.length})` : 'עברו',
+          },
+        ]}
+        value={tab}
+        onChange={setTab}
+      />
+      {loadErrorState}
+      {error ? <Text style={ui.error}>{error}</Text> : null}
+      {list.length === 0 ? (
+        tab === 'upcoming' ? (
+          <EmptyState
+            title="אין שיעורים קרובים."
+            hint="בוחרים מורה, רואים מועדים פנויים וקובעים שיעור בכמה הקשות."
+            action={browseAction}
+          />
+        ) : (
+          <EmptyState
+            title="אין עדיין שיעורים קודמים."
+            hint="שיעורים שהסתיימו או בוטלו יופיעו כאן."
+            action={browseAction}
+          />
+        )
+      ) : null}
+      <View style={styles.list}>
+        {list.map((b, i) => (
+          <EnterItem key={`${tab}-${b.id}`} index={i}>
+            {tab === 'upcoming' ? renderUpcoming(b) : renderPast(b)}
+          </EnterItem>
+        ))}
       </View>
-    </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { ...ui.screen, gap: space.lg, paddingTop: space.xl, paddingBottom: space.xxl },
-  title: { gap: space.xs },
-  display: { ...type.display, color: colors.text },
-  subtitle: { ...type.body, color: colors.muted },
+  page: { flex: 1, backgroundColor: colors.background },
+  hero: {
+    backgroundColor: colors.brandDeep,
+    backgroundImage: heroGradient,
+    paddingBottom: radius.sheet + space.lg,
+  },
+  heroColumn: { ...ui.screen, paddingTop: 0, paddingBottom: 0, gap: space.md },
+  barRow: {
+    height: 60,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  back: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    backgroundColor: colors.onBrandFill,
+    borderWidth: 1,
+    borderColor: colors.onBrandBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backGlyph: {
+    fontFamily: fonts.family,
+    fontSize: 22,
+    lineHeight: 26,
+    color: colors.onPrimary,
+    fontWeight: fonts.bold,
+  },
+  headline: {
+    ...type.display,
+    color: colors.onPrimary,
+    paddingHorizontal: space.xs,
+  },
+  next: {
+    minHeight: 72,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.onBrandFill,
+    borderWidth: 1,
+    borderColor: colors.onBrandBorder,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+  },
+  nextText: { flex: 1, gap: 2, alignItems: 'flex-start' },
+  nextLabel: {
+    ...type.small,
+    color: colors.onBrandMuted,
+    alignSelf: 'stretch',
+  },
+  nextWhen: {
+    ...type.label,
+    fontWeight: fonts.bold,
+    color: colors.onPrimary,
+    alignSelf: 'stretch',
+  },
+  nextChevron: { ...type.heading, color: colors.onBrandMuted },
+  skeletonNextLabel: { width: 80, height: 12 },
+  skeletonNextWhen: { width: 200, height: 18, marginTop: space.xs },
+  body: {
+    ...ui.screen,
+    marginTop: -radius.sheet,
+    paddingTop: space.xl,
+    paddingBottom: space.xxl,
+    gap: space.lg,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
+    backgroundColor: colors.background,
+  },
   list: { gap: space.md },
-  panel: { gap: space.sm, padding: space.md, borderRadius: radius.lg, backgroundColor: colors.surface },
+  panel: {
+    gap: space.sm,
+    padding: space.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+  },
   panelTitle: { ...type.label, fontWeight: fonts.bold, color: colors.text },
   start: { alignItems: 'flex-start', gap: space.sm },
 });

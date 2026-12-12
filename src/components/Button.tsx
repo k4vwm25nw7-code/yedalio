@@ -2,7 +2,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
 
 import { colors, fonts, radius, space, type } from './theme';
 
-type Variant = 'primary' | 'secondary' | 'danger' | 'ghost';
+type Variant = 'primary' | 'secondary' | 'danger' | 'destructive' | 'ghost';
 
 type Props = {
   title: string;
@@ -17,6 +17,7 @@ const LABEL: Record<Variant, string> = {
   primary: colors.onPrimary,
   secondary: colors.primary,
   danger: colors.onPrimary,
+  destructive: colors.danger,
   ghost: colors.primary,
 };
 
@@ -55,6 +56,8 @@ const styles = StyleSheet.create({
   primary: { backgroundColor: colors.primary },
   secondary: { backgroundColor: colors.background, borderWidth: 1, borderColor: colors.primary },
   danger: { backgroundColor: colors.danger },
+  // Outlined, for a destructive action next to calmer ones.
+  destructive: { backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.danger },
   ghost: { backgroundColor: 'transparent', paddingHorizontal: space.md },
   pressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },
   busy: { opacity: 0.8 },
