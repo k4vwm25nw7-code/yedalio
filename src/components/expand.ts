@@ -35,6 +35,11 @@ export function rectOf(node: { getBoundingClientRect(): Rect } | null): Rect | n
   return { x, y, width, height };
 }
 
+/** Reject pre-layout placeholders ({0,0,0,0}) and other empty measurement. */
+export function isRealRect(r: Rect | null): r is Rect {
+  return r !== null && r.width > 0 && r.height > 0;
+}
+
 // Transform that makes `to` look like `from`: centre offset plus uniform scale.
 export type Flight = { dx: number; dy: number; scale: number };
 

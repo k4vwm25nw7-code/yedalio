@@ -9,9 +9,23 @@ import {
   flightName,
   HERO_AVATAR_SIZE,
   HERO_NAME_FONT_SIZE,
+  isRealRect,
   nameFontScale,
   type Rect,
 } from '../../src/components/expand.ts';
+
+describe('isRealRect', () => {
+  it('rejects null and zero-size rects', () => {
+    assert.equal(isRealRect(null), false);
+    assert.equal(isRealRect({ x: 10, y: 20, width: 0, height: 60 }), false);
+    assert.equal(isRealRect({ x: 0, y: 0, width: 0, height: 0 }), false);
+    assert.equal(isRealRect({ x: 0, y: 0, width: 60, height: 0 }), false);
+  });
+
+  it('accepts positive width and height', () => {
+    assert.equal(isRealRect({ x: 297, y: 420, width: 60, height: 60 }), true);
+  });
+});
 
 describe('expand flight', () => {
   it('nameFontScale matches card heading / hero title font sizes', () => {

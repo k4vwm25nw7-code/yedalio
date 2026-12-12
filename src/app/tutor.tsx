@@ -24,6 +24,7 @@ import {
   clearExpandOrigin,
   flightAvatar,
   flightName,
+  isRealRect,
   peekExpandOrigin,
   rectOf,
   type Flight,
@@ -290,6 +291,7 @@ function TutorProfile({ id }: { id?: string }) {
   const avatarRef = useRef<ComponentRef<typeof View>>(null);
   const nameRef = useRef<ComponentRef<typeof View>>(null);
   const layoutSynced = useRef(!hasExpand);
+  const expandStarted = useRef(!hasExpand);
 
   const scrollY = useSharedValue(0);
 
@@ -309,25 +311,37 @@ function TutorProfile({ id }: { id?: string }) {
     };
   }, [id]);
 
-  useLayoutEffect(() => {
-    if (!hasExpand || !expandOrigin) return;
+  function trySyncHeroFlight(): boolean {
+    if (!expandOrigin || layoutSynced.current) return false;
     const avatarRect = rectOf(avatarRef.current);
     const nameRect = rectOf(nameRef.current);
-    if (avatarRect && nameRect) {
-      layoutSynced.current = true;
-      applyFlight(flightAvatar(expandOrigin.avatar, avatarRect), {
-        dx: avatarDx,
-        dy: avatarDy,
-        scale: avatarScale,
-      });
-      applyFlight(flightName(expandOrigin.name, nameRect), {
-        dx: nameAvDx,
-        dy: nameAvDy,
-        scale: nameScale,
-      });
-    }
+    if (!isRealRect(avatarRect) || !isRealRect(nameRect)) return false;
+    layoutSynced.current = true;
+    applyFlight(flightAvatar(expandOrigin.avatar, avatarRect), {
+      dx: avatarDx,
+      dy: avatarDy,
+      scale: avatarScale,
+    });
+    applyFlight(flightName(expandOrigin.name, nameRect), {
+      dx: nameAvDx,
+      dy: nameAvDy,
+      scale: nameScale,
+    });
+    return true;
+  }
+
+  function startExpandAnimation() {
+    if (expandStarted.current) return;
+    expandStarted.current = true;
     stageReveal.value = reduce ? 1 : withTiming(1, quick);
     runOnUI(animateExpandIn)(expandProgress, reduce);
+  }
+
+  useLayoutEffect(() => {
+    if (!hasExpand || !expandOrigin) return;
+    if (trySyncHeroFlight()) startExpandAnimation();
+    // trySyncHeroFlight / startExpandAnimation read refs and shared values once per expand open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional single-shot layout sync
   }, [hasExpand, expandOrigin, reduce, expandProgress, stageReveal, avatarDx, avatarDy, avatarScale, nameAvDx, nameAvDy, nameScale]);
 
   useLayoutEffect(() => {
@@ -347,21 +361,7 @@ function TutorProfile({ id }: { id?: string }) {
   }, []);
 
   function onHeroPieceLayout() {
-    if (!expandOrigin || layoutSynced.current) return;
-    const avatarRect = rectOf(avatarRef.current);
-    const nameRect = rectOf(nameRef.current);
-    if (!avatarRect || !nameRect) return;
-    layoutSynced.current = true;
-    applyFlight(flightAvatar(expandOrigin.avatar, avatarRect), {
-      dx: avatarDx,
-      dy: avatarDy,
-      scale: avatarScale,
-    });
-    applyFlight(flightName(expandOrigin.name, nameRect), {
-      dx: nameAvDx,
-      dy: nameAvDy,
-      scale: nameScale,
-    });
+    if (trySyncHeroFlight()) startExpandAnimation();
   }
 
   const stageStyle = useAnimatedStyle(() => {
