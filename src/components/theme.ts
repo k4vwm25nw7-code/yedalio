@@ -88,6 +88,10 @@ export const type = {
   caption: { fontFamily: fonts.family, fontSize: 12, lineHeight: 16, fontWeight: fonts.regular },
 } satisfies Record<string, TextStyle>;
 
+/** Card tutor name (`type.heading`) vs profile hero name (`type.title`) for expand flight scale. */
+export const tutorCardNameFontSize = type.heading.fontSize as number;
+export const tutorHeroNameFontSize = type.title.fontSize as number;
+
 export const shadow = {
   card: '0 1px 2px rgba(30, 26, 107, 0.06), 0 4px 12px rgba(30, 26, 107, 0.06)',
   raised: '0 2px 6px rgba(30, 26, 107, 0.12)',

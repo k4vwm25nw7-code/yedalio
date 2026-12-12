@@ -2,7 +2,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { avatarGradients, colors } from '../../src/components/theme.ts';
+import {
+  CARD_NAME_FONT_SIZE,
+  HERO_NAME_FONT_SIZE,
+} from '../../src/components/expand.ts';
+import { avatarGradients, colors, tutorCardNameFontSize, tutorHeroNameFontSize } from '../../src/components/theme.ts';
 
 // WCAG 2.x relative luminance and contrast ratio.
 function luminance(hex: string): number {
@@ -49,5 +53,10 @@ describe('theme contrast (WCAG AA, 4.5:1)', () => {
   it('background is white', () => {
     assert.equal(colors.background, '#FFFFFF');
     assert.equal(colors.onPrimary, '#FFFFFF');
+  });
+
+  it('tutor expand name font sizes match expand constants', () => {
+    assert.equal(tutorCardNameFontSize, CARD_NAME_FONT_SIZE);
+    assert.equal(tutorHeroNameFontSize, HERO_NAME_FONT_SIZE);
   });
 });

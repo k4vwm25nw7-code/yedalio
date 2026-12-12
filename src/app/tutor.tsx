@@ -20,7 +20,15 @@ import { Avatar } from '@/components/Avatar';
 import { Badge } from '@/components/Badge';
 import { BottomSheet } from '@/components/BottomSheet';
 import { Chip } from '@/components/Chip';
-import { clearExpandOrigin, flightBetween, peekExpandOrigin, rectOf, type Rect } from '@/components/expand';
+import {
+  clearExpandOrigin,
+  flightAvatar,
+  flightName,
+  peekExpandOrigin,
+  rectOf,
+  type Flight,
+  type Rect,
+} from '@/components/expand';
 import { Glass } from '@/components/Glass';
 import {
   COLLAPSE_DISTANCE,
@@ -28,6 +36,7 @@ import {
   crossfade,
   expand,
   PARALLAX,
+  quick,
 } from '@/components/motion';
 import { NavMenu } from '@/components/NavMenu';
 import { PressableScale } from '@/components/PressableScale';
@@ -43,12 +52,12 @@ import { tutorShareUrl, type Tutor } from '@/lib/domain';
 
 const HERO_HEIGHT = 272;
 const HERO_AVATAR = 104;
-const HERO_NAME_HEIGHT = 34;
+const HERO_NAME_HEIGHT = 34; // lineHeight of type.title
 const BAR_HEIGHT = 56;
 const CTA_BAR = 56 + space.md * 2;
 const webScrollHide = { scrollbarWidth: 'none' };
 
-function estimateHeroDest(topInset: number, width: number): { avatar: Rect; name: Rect } {
+function estimateHeroDest(topInset: number, width: number, nameWidth: number): { avatar: Rect; name: Rect } {
   const centerX = width / 2;
   const avatarTop = topInset + BAR_HEIGHT + space.md;
   const avatar: Rect = {
@@ -58,13 +67,27 @@ function estimateHeroDest(topInset: number, width: number): { avatar: Rect; name
     height: HERO_AVATAR,
   };
   const nameTop = avatarTop + HERO_AVATAR + space.sm;
+  const nw = Math.min(Math.max(nameWidth, 48), width - space.lg * 2);
   const name: Rect = {
-    x: space.lg,
+    x: centerX - nw / 2,
     y: nameTop,
-    width: width - space.lg * 2,
+    width: nw,
     height: HERO_NAME_HEIGHT,
   };
   return { avatar, name };
+}
+
+function applyFlight(
+  flight: Flight,
+  target: {
+    dx: SharedValue<number>;
+    dy: SharedValue<number>;
+    scale: SharedValue<number>;
+  },
+) {
+  target.dx.value = flight.dx;
+  target.dy.value = flight.dy;
+  target.scale.value = flight.scale;
 }
 
 function animateExpandIn(progress: SharedValue<number>, reduce: boolean) {
@@ -247,14 +270,15 @@ function TutorProfile({ id }: { id?: string }) {
 
   const initialFlight = useMemo(() => {
     if (!expandOrigin) return null;
-    const dest = estimateHeroDest(top, Dimensions.get('window').width);
+    const dest = estimateHeroDest(top, Dimensions.get('window').width, expandOrigin.name.width);
     return {
-      av: flightBetween(expandOrigin.avatar, dest.avatar),
-      nm: flightBetween(expandOrigin.name, dest.name),
+      av: flightAvatar(expandOrigin.avatar, dest.avatar),
+      nm: flightName(expandOrigin.name, dest.name),
     };
   }, [expandOrigin, top]);
 
   const expandProgress = useSharedValue(hasExpand ? 0 : 1);
+  const stageReveal = useSharedValue(hasExpand ? 0 : 1);
   const nameAvDx = useSharedValue(initialFlight?.nm.dx ?? 0);
   const nameAvDy = useSharedValue(initialFlight?.nm.dy ?? 0);
   const nameScale = useSharedValue(initialFlight?.nm.scale ?? 1);
@@ -287,9 +311,25 @@ function TutorProfile({ id }: { id?: string }) {
   }, [id]);
 
   useLayoutEffect(() => {
-    if (!hasExpand) return;
+    if (!hasExpand || !expandOrigin) return;
+    const avatarRect = rectOf(avatarRef.current);
+    const nameRect = rectOf(nameRef.current);
+    if (avatarRect && nameRect) {
+      layoutSynced.current = true;
+      applyFlight(flightAvatar(expandOrigin.avatar, avatarRect), {
+        dx: avatarDx,
+        dy: avatarDy,
+        scale: avatarScale,
+      });
+      applyFlight(flightName(expandOrigin.name, nameRect), {
+        dx: nameAvDx,
+        dy: nameAvDy,
+        scale: nameScale,
+      });
+    }
+    stageReveal.value = reduce ? 1 : withTiming(1, quick);
     runOnUI(animateExpandIn)(expandProgress, reduce);
-  }, [hasExpand, reduce, expandProgress]);
+  }, [hasExpand, expandOrigin, reduce, expandProgress, stageReveal, avatarDx, avatarDy, avatarScale, nameAvDx, nameAvDy, nameScale]);
 
   useLayoutEffect(() => {
     if (data !== undefined && data !== null) {
@@ -314,23 +354,23 @@ function TutorProfile({ id }: { id?: string }) {
     const avatarRect = rectOf(avatarRef.current);
     const nameRect = rectOf(nameRef.current);
     if (!avatarRect || !nameRect) return;
-    if (expandProgress.value > 0.08) return;
+    if (layoutSynced.current) return;
     layoutSynced.current = true;
-    const av = flightBetween(expandOrigin.avatar, avatarRect);
-    const nm = flightBetween(expandOrigin.name, nameRect);
-    avatarDx.value = av.dx;
-    avatarDy.value = av.dy;
-    avatarScale.value = av.scale;
-    nameAvDx.value = nm.dx;
-    nameAvDy.value = nm.dy;
-    nameScale.value = nm.scale;
+    applyFlight(flightAvatar(expandOrigin.avatar, avatarRect), {
+      dx: avatarDx,
+      dy: avatarDy,
+      scale: avatarScale,
+    });
+    applyFlight(flightName(expandOrigin.name, nameRect), {
+      dx: nameAvDx,
+      dy: nameAvDy,
+      scale: nameScale,
+    });
   }
 
   const stageStyle = useAnimatedStyle(() => {
     const y = scrollY.value;
-    const backdropOpacity = reduce
-      ? expandProgress.value
-      : interpolate(expandProgress.value, [0, 1], [0, 1], Extrapolation.CLAMP);
+    const backdropOpacity = stageReveal.value;
     if (reduce) return { opacity: backdropOpacity };
     return {
       opacity: backdropOpacity,
@@ -371,6 +411,7 @@ function TutorProfile({ id }: { id?: string }) {
     const p = expandProgress.value;
     if (reduce) return { opacity: p };
     return {
+      transformOrigin: p >= 1 ? 'center center' : 'right center',
       transform: [
         { translateX: nameAvDx.value * (1 - p) },
         { translateY: nameAvDy.value * (1 - p) },
@@ -436,34 +477,37 @@ function TutorProfile({ id }: { id?: string }) {
         <View style={[styles.hero, { height: HERO_HEIGHT + top }]}>
           <Animated.View style={[styles.stage, stageStyle]} />
           {heroTutor ? (
-            <Animated.View
+            <View
               style={[
                 styles.heroInner,
                 { paddingTop: top + BAR_HEIGHT + space.md, paddingBottom: radius.xl + space.md },
-                heroTitleStyle,
               ]}>
-              <Animated.View style={avatarFlight}>
-                <View ref={avatarRef} onLayout={() => onHeroPieceLayout('avatar')}>
+              <Animated.View style={[styles.heroFlightAvatar, avatarFlight]}>
+                <View ref={avatarRef} onLayout={() => onHeroPieceLayout('avatar')} collapsable={false}>
                   <Avatar tutor={heroTutor} size={HERO_AVATAR} />
                 </View>
               </Animated.View>
-              <Animated.Text
-                ref={nameRef}
-                role="heading"
-                style={[styles.heroName, nameFlight]}
-                onLayout={() => onHeroPieceLayout('name')}>
-                {displayName}
-              </Animated.Text>
-              <Animated.View style={heroExtraFade}>
-                <HeroSubjects subjects={heroTutor.subjects} />
-                {heroPriceLabel ? (
-                  <View style={styles.heroPriceCol}>
-                    <Text style={styles.heroPriceCaption}>החל מ-</Text>
-                    <Text style={styles.heroPrice}>{heroPriceLabel}</Text>
-                  </View>
-                ) : null}
+              <Animated.View style={heroTitleStyle}>
+                <View style={styles.heroNameWrap} collapsable={false}>
+                  <Animated.Text
+                    ref={nameRef}
+                    role="heading"
+                    style={[styles.heroName, nameFlight]}
+                    onLayout={() => onHeroPieceLayout('name')}>
+                    {displayName}
+                  </Animated.Text>
+                </View>
+                <Animated.View style={heroExtraFade}>
+                  <HeroSubjects subjects={heroTutor.subjects} />
+                  {heroPriceLabel ? (
+                    <View style={styles.heroPriceCol}>
+                      <Text style={styles.heroPriceCaption}>החל מ-</Text>
+                      <Text style={styles.heroPrice}>{heroPriceLabel}</Text>
+                    </View>
+                  ) : null}
+                </Animated.View>
               </Animated.View>
-            </Animated.View>
+            </View>
           ) : (
             <HeroSkeleton shimmer={shimmer} topInset={top} />
           )}
@@ -564,9 +608,11 @@ function TutorProfile({ id }: { id?: string }) {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  hero: { overflow: 'hidden', backgroundColor: colors.brandDeep },
+  hero: { overflow: 'hidden', backgroundColor: colors.background },
   stage: { ...StyleSheet.absoluteFill, backgroundColor: colors.brandDeep, backgroundImage: heroGradient },
   heroInner: { alignItems: 'center', paddingHorizontal: space.lg, gap: space.sm, transformOrigin: 'center top' },
+  heroFlightAvatar: { transformOrigin: 'center center' },
+  heroNameWrap: { alignSelf: 'center', maxWidth: '100%' },
   heroName: { ...type.title, color: colors.onPrimary, textAlign: 'center' },
   heroChipRow: {
     flexDirection: 'row',

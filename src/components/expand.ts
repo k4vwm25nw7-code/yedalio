@@ -7,6 +7,12 @@ import type { Tutor } from '@/lib/domain';
 export type Rect = { x: number; y: number; width: number; height: number };
 export type ExpandOrigin = { tutor: Tutor; avatar: Rect; name: Rect };
 
+// Keep in sync with type.heading / type.title in theme.ts (tests assert parity).
+export const CARD_NAME_FONT_SIZE = 18;
+export const HERO_NAME_FONT_SIZE = 26;
+export const CARD_AVATAR_SIZE = 60;
+export const HERO_AVATAR_SIZE = 104;
+
 let origin: ExpandOrigin | null = null;
 
 export function setExpandOrigin(next: ExpandOrigin) {
@@ -32,10 +38,36 @@ export function rectOf(node: { getBoundingClientRect(): Rect } | null): Rect | n
 // Transform that makes `to` look like `from`: centre offset plus uniform scale.
 export type Flight = { dx: number; dy: number; scale: number };
 
+export function nameFontScale(): number {
+  return CARD_NAME_FONT_SIZE / HERO_NAME_FONT_SIZE;
+}
+
 export function flightBetween(from: Rect, to: Rect): Flight {
   return {
     dx: from.x + from.width / 2 - (to.x + to.width / 2),
     dy: from.y + from.height / 2 - (to.y + to.height / 2),
     scale: to.width > 0 ? from.width / to.width : 1,
+  };
+}
+
+// Avatar: centre-aligned; scale from measured sizes (card avatar -> hero avatar).
+export function flightAvatar(from: Rect, to: Rect): Flight {
+  const scale =
+    from.width > 0 && to.width > 0
+      ? from.width / to.width
+      : CARD_AVATAR_SIZE / HERO_AVATAR_SIZE;
+  return {
+    dx: from.x + from.width / 2 - (to.x + to.width / 2),
+    dy: from.y + from.height / 2 - (to.y + to.height / 2),
+    scale,
+  };
+}
+
+// Name: font-size ratio (not container width); RTL start anchors on the right edge at p=0.
+export function flightName(from: Rect, to: Rect): Flight {
+  return {
+    dx: from.x + from.width - (to.x + to.width),
+    dy: from.y + from.height / 2 - (to.y + to.height / 2),
+    scale: nameFontScale(),
   };
 }
