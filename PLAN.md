@@ -1,152 +1,49 @@
-# Yedalio v2: tutor calendar booking (plan)
+# Mifgash (מפגש) rebrand + premium UI (plan)
 
 ## 1. Goal / non-goals
-**Goal:** Tutors publish a real weekly calendar: hours, breaks, days off, lesson types and booking rules. Signed-in students book, cancel and reschedule an open slot themselves. The database makes double booking impossible, and every time is in Asia/Jerusalem.
-
-**Non-goals** (they need Gilad's money approval, so they go under "Before launch" in README):
-- WhatsApp/SMS reminders
-- in-app card payments
-- receipts
-- custom SMTP
-
-Also out of scope:
-- chat, notifications and emails
-- scheduled database jobs (pg_cron)
-- native builds
-- date libraries
-- per-student timezones: the UI always shows Israel time
-- editing or deleting reviews
-- pushing or merging
-
-**Design in short.**
-- **Migration and tutor rules:** Migration `0003_calendar.sql` turns on the `btree_gist` extension. The tutor's rules become new columns on `tutors`:
-  - `buffer_min`: 0–60.
-  - `horizon_days`: 1–60, default 30.
-  - `min_notice_hours`: 0–72, default 12.
-  - `cancel_window_hours`: 0–72, default 24.
-  - `auto_confirm`: default false.
-- **New tables:**
-  - `lesson_types`: name, `minutes` (30–180 in steps of 15), `price_ils`.
-  - `availability_rules`: weekday 0–6, plus `start_min`/`end_min` between 06:00 and 24:00 on a 15-minute grid. An exclusion constraint stops ranges on the same day from overlapping.
-  - `time_off`: `first_day` to `last_day`.
-  - Ranges start at 06:00 or later, so they never hit Israel's 02:00 clock change.
-- **Bookings and slots:**
-  - Bookings gain `lesson_type_id`, `ends_at` and `blocked tstzrange = [starts_at, ends_at + buffer)`.
-  - Statuses become `pending|confirmed|declined|cancelled`. v1 rows map requested→pending and accepted→confirmed, with `ends_at = starts_at + 60 min`.
-  - `EXCLUDE USING gist (tutor_id WITH =, blocked WITH &&) WHERE status IN ('pending','confirmed')` prevents overlapping bookings.
-  - A slot can start every 15 minutes inside a range and must end by the end of that range.
-- **Price filter:** a trigger keeps `tutors.price_ils` equal to the cheapest lesson type, so the v1 price filter keeps working.
-- **Writes only through RPCs:** students never write to `bookings` directly; insert and update are revoked from `anon`/`authenticated`. All writes go through security definer functions (`search_path=''`, execute revoked from `anon`):
-  - `book_slot(lesson_type, starts_at, note)`: checks the slot against `free_slots_at`, then inserts it as `pending`, or `confirmed` when `auto_confirm` is on.
-  - `set_booking_status(id, status)`: the tutor or an admin moves pending→confirmed or pending→declined. The tutor or an admin can always cancel a pending or confirmed booking. The student can cancel only while `now() < starts_at - cancel_window`.
-  - `reschedule_booking(id, starts_at)`: cancels and rebooks in one transaction.
-  - `tutor_busy(tutor, from, to)`: returns only the blocked time ranges, never who booked them.
-  - `tutors_available_on(day)`: returns the IDs of approved tutors with at least one free slot that day.
-- **Slot generation:**
-  - `free_slots_at(tutor, lesson_type, day, now)` is the server's only slot generator. Only `service_role` may call it directly; the RPCs pass it `now()`.
-  - The client runs the same algorithm (`computeSlots` in `domain.ts`), so the date strip can show which days have slots from one fetch instead of one call per day.
-  - A live parity test checks that the two versions give the same slots.
+**Goal:** Rebrand Yedalio as Mifgash (מפגש): logo-derived icons, PWA manifest and splash; Heebo font; design tokens; polished components; shared loading/empty/error states. Base path changes to `/mifgash/`.
+**Non-goals:** no changes to `src/lib/*`, auth, SQL or migrations, RLS tests, routes, query params, fetch conditions or Hebrew copy (the brand name is the only copy change). No skeletons, animations, dark mode, native builds or expo-linear-gradient. `~/.config/supabase-yedalio` and the `$yedalio_migration$` tag stay as they are.
 
 ## 2. Acceptance criteria
-1. `npx tsc --noEmit`, `npx expo lint` and `npm test` exit 0.
-2. Unit tests in `domain.test.ts`:
-   - `computeSlots`: several ranges with a break, the 15-minute grid, a lesson too long to fit before the range ends, the buffer after an existing booking, a day off, the horizon limit, minimum notice, and a cancelled booking freeing its slot.
-   - DST: on 26 Mar 2027 and 31 Oct 2027, a 16:00 Jerusalem slot maps to the correct UTC time before and after the change (13:00Z vs 14:00Z, reversed in October).
-   - `zonedToUtc`/`jerusalemParts` round-trips.
-   - `canStudentCancel` one minute either side of the window edge.
-   - `canReview`: true for a confirmed lesson that has ended; false for pending, cancelled, future, or already reviewed.
-   - `averageRating` and the new status-transition table.
-3. `npm run db:apply` applies `0003`. A second run applies nothing.
-4. `npm run test:rls` passes against the live project and checks:
-   a. RLS is on for every public table, including `lesson_types`, `availability_rules`, `time_off` and `reviews`.
-   b. Anon can read rules, lesson types and reviews only for approved tutors.
-   c. Tutor B cannot insert, update or delete tutor A's rules, lesson types, days off or settings columns. A student cannot write any of them.
-   d. A direct insert or update on `bookings` by `authenticated` fails with a privilege error.
-   e. Concurrency: 10 parallel `book_slot` calls from 2 students on the same slot (`Promise.all`) give exactly 1 success and exactly 1 row. The rest fail with 23P01 or "not available". An overlapping slot that starts 15 minutes later is rejected, and so is a slot that starts inside the previous booking's buffer.
-   f. `book_slot` is rejected outside weekly hours, on a day off, off the 15-minute grid, beyond the horizon, inside minimum notice, for a pending tutor, when called by a tutor, and for the caller's own tutor profile.
-   g. With manual confirm the booking is `pending`; with `auto_confirm` it is `confirmed`. Only the tutor or an admin can confirm or decline.
-   h. Cancellation window:
-      - A student's cancel fails inside the window and succeeds outside it.
-      - The tutor's cancel succeeds inside it.
-      - A cancelled slot can be booked again.
-      - `reschedule_booking` is atomic: if the new slot is taken, the old booking stays active.
-   i. `tutor_private`: 0 rows while the booking is pending, visible once it is confirmed, 0 rows again after decline or cancel.
-   j. Reviews:
-      - Insert fails with no booking, with a future confirmed booking, and with a cancelled past booking.
-      - Insert succeeds with a confirmed past booking (the fixture is inserted as `service_role`).
-      - A second review fails on the unique constraint, and ratings 0 and 6 fail.
-      - Anon can read reviews but not the `student_id` column.
-   k. `tutors_available_on` returns the tutor on a day with a free slot, and not on a fully booked day or a day off.
-   l. Parity: `free_slots_at` (called as service role with a fixed `now`) matches `computeSlots` on the same fixture, on normal days and on the DST days from criterion 2.
-   m. Every v1 test still passes, updated to the new statuses. Every throwaway user is deleted in `after()`. Demo tutors are never touched.
-5. `npm run seed` run twice leaves 9 demo tutors with the same row counts after the second run. Each has:
-   - 2–3 lesson types (45/60/90 minutes, priced in ₪);
-   - Sun–Thu afternoon/evening hours with a break;
-   - Friday mornings, for some tutors.
-6. `npm run build:web` succeeds, and `dist/tutor.html` and `dist/availability.html` exist. Opening `/yedalio/tutor?id=<demo id>` directly on GitHub Pages shows the tutor. The copy-link button copies `https://…/yedalio/tutor?id=…`.
-7. `npm run check-secrets` and `bash scripts/check-secrets.sh --self-test` pass.
-8. Screenshots at 390x844 are built from fixtures, so no test data appears on the live site. Output in `/workspace/apps/yedalio-screens/`:
-   - `v2-tutor-slots.png`: date strip and slots
-   - `v2-booking-confirm.png`
-   - `v2-tutor-week.png`
-   - `v2-availability.png`
-   - `v2-search-date.png`
+1. `rg -n "#[0-9A-Fa-f]{6}" src/app src/components` matches only `src/components/theme.ts`.
+2. `rg -n "ידעליו|Yedalio" src public app.json` prints nothing. `rg -n "yedalio" src public app.json package.json scripts/screenshots.mjs tests/unit` matches only the config-dir lines.
+3. `npm test` passes, including the new `tests/unit/theme.test.ts`: WCAG contrast is at least 4.5 for text/muted/primary/success/warning/danger/info on white and on surface, and for white on primary, brandDeep and every semantic color.
+4. After `npm run build:web`, `dist/manifest.webmanifest` has name `מפגש – מורים פרטיים`, short_name `מפגש`, start_url/scope `/mifgash/`, theme_color `#1E1A6B`, and icons 192, 512 and maskable 512, all present in `dist/`. `dist/index.html` has `<title>מפגש – מורים פרטיים</title>`, theme-color `#1E1A6B`, `/mifgash/` manifest and apple-touch-icon links, and an `@font-face` for Heebo with `font-display: swap`.
+5. `python3 -I -c` with PIL reports these sizes: icon 1024, favicon 48, 192, 512, maskable 512, apple-touch 180, Android fg/bg/mono 1024 (fg and mono transparent), splash-icon, logo 256.
+6. `npx tsc --noEmit`, `npx expo lint`, `npm test`, `npm run test:rls`, `npm run build:web`, `npm run check-secrets` and `--self-test` all pass. `git diff --stat main -- src/lib supabase tests/rls` is empty.
+7. Screenshots (8 PNGs at 390x844, in `/workspace/apps/mifgash-screens/after`) show the gradient header with the logo and "מפגש", Heebo text, brand chips/slots, status pills and the new loading/empty states. Same copy and layout order as before.
 
 ## 3. Files
-- `supabase/migrations/0003_calendar.sql`: everything in the design above, plus:
-  - A new `reviews` table: `id`, `tutor_id`, `student_id`, `rating` 1–5, `body` up to 300 characters, `created_at`, and `unique(tutor_id, student_id)`. Insert requires a confirmed booking with `ends_at < now()`. Select grants leave out `student_id`. No update or delete.
-  - The `tutor_private` policy checks `status='confirmed'`. `note` becomes 0–500 characters.
-  - `bookings_guard` gets the new transitions, and lets `service_role` insert past rows (test fixtures only).
-  - New tables follow the revoke-all-then-grant-columns pattern. `tutors.price_ils` is removed from the insert and update grants.
-- `src/lib/domain.ts`:
-  - Updated: `BookingStatus` and `TRANSITIONS`.
-  - Added: `zonedToUtc`, `jerusalemParts`, `computeSlots`, `canStudentCancel`, `canReview`, `averageRating`, `tutorShareUrl`, and the settings limits.
-  - Removed: `parseDateTime` and the date check in `validateBooking`. The note check stays.
-- `src/lib/api.ts`:
-  - Added: create/read/update/delete for availability, lesson types, days off and settings; `getBusy`, `bookSlot`, `rescheduleBooking`, `availableOn`, `listReviews`, `addReview`.
-  - Changed: `setBookingStatus` now calls the RPC. `listApprovedTutors` takes optional `ids`.
-  - Removed: the `createBooking` insert.
-- Routes:
-  - `src/app/tutor.tsx`: lesson types, `SlotPicker`, reviews with the average, and a copy-link button using `navigator.clipboard` (no new dependency).
-  - `src/app/book.tsx`: confirm screen for `?type=&start=[&reschedule=]`, with an optional note and a success state.
-  - `src/app/availability.tsx` (new): weekly hours, days off, lesson types, rules.
-  - `src/app/dashboard.tsx`: day/week calendar with confirm, decline, cancel and reschedule.
-  - `src/app/my-bookings.tsx`: upcoming and past lessons; cancel (disabled with the reason when inside the window), reschedule, and the review form.
-  - `src/app/index.tsx`: date chips as a filter.
-  - `src/app/become-tutor.tsx`: price field removed; links to availability.
-  - `AppHeader.tsx`: link to availability for tutors.
-- Components:
-  - New: `SlotPicker.tsx` (date strip and slot grid, reused for rescheduling), `WeekCalendar.tsx`, `ReviewList.tsx`.
-  - `BookingCard.tsx`: new statuses and actions.
-- `scripts/seed-demo.mjs`: for `is_demo` tutors only, upserts settings and replaces their lesson types and hours.
-- `scripts/screenshots.mjs`: v2 fixtures for the tables and `rpc/*` calls (slots generated relative to now), and the 5 `v2-*` shots.
-- Tests:
-  - `tests/unit/domain.test.ts` and `tests/rls/rls.test.mjs` cover criteria 2 and 4.
-  - `tests/helpers.mjs` gains `makeApprovedTutor({ rules, settings })`.
-- Docs:
-  - `AGENTS.md`: the booking rules become "writes only via RPC; pending→confirmed|declined; cancellation window; exclusion constraint".
-  - `README.md`: the v2 flow, and the non-goals under "Before launch".
-  - `PLAN.md`: replaced by this plan.
+- **Assets** (generated once with Pillow from `mifgash-logo-1024.jpg`, see risks): `assets/images/{icon.png 1024, favicon.png 48, logo.png 256, splash-icon.png 1024 (transparent mark), android-icon-foreground.png (mark only, inside the 66% safe zone), android-icon-background.png (indigo→violet gradient), android-icon-monochrome.png (white mark)}`; `public/{icon-192.png, icon-512.png, icon-maskable-512.png, apple-touch-icon.png 180}`. Delete `assets/expo.icon`. The mark is cut out by thresholding the green channel (white mark and amber dot, against a dark background). The maskable icon is the full-bleed logo: the mark's farthest point is about 37% from the center, inside the 40% safe circle.
+- `app.json`: name Mifgash, slug/scheme mifgash, `ios.icon` → `./assets/images/icon.png`, adaptiveIcon backgroundColor `#1E1A6B`, web.themeColor `#1E1A6B`, `expo-splash-screen` plugin `{image: splash-icon.png, backgroundColor: "#1E1A6B", imageWidth: 200}` (check the keys in the v58 docs), `baseUrl: "/mifgash"`.
+- `package.json` (+lock): name `mifgash`, and add `@expo-google-fonts/heebo` via `npx expo install`. **Why the dependency:** it ships the licensed (OFL) Heebo TTFs as Metro assets. The alternative is checking in TTFs by hand, which needs no package but adds a license file. Import only the 400/500/700 subpaths, so only those files are bundled.
+- `public/manifest.webmanifest`: names, `/mifgash/`, theme `#1E1A6B`, background `#1E1A6B` (a branded launch screen, matching the native splash), and the new maskable icon.
+- `src/components/theme.ts`: becomes import-free (only `import type`), so node can load it in tests. Exports `colors` (brandDeep #1E1A6B, primary #6D28D9, primaryTint #EDE9FE, accent #F5A43A (fills only, never text), text #1A1730, muted #5B5876, border #E4E2EE, surface #F7F6FB, background #FFF, onPrimary #FFF, success #15803D/#DCFCE7, warning #B45309/#FEF3C7, danger #B91C1C/#FEE2E2, info #1D4ED8/#DBEAFE), `gradient` (CSS `linear-gradient(135deg, #1E1A6B, #6D28D9)`), `space`, `radius`, `fonts`/`type` (stack `Heebo, system-ui, sans-serif`, weights 400/500/700 only), `shadow` (CSS `boxShadow` strings). `ui` becomes a plain object, `satisfies Record<string, ViewStyle | TextStyle>`.
+- `src/app/_layout.tsx`: `useFonts([{fontFamily:'Heebo', fontDefinitions:[400,500,700 with display: SWAP]}])`. The return value is ignored, so nothing waits for the font and the system font shows until it loads (static render uses `useStaticFonts`). Title becomes `מפגש`.
+- `src/app/+html.tsx`: title, apple-mobile-web-app-title `מפגש`, theme-color from `colors.brandDeep`.
+- Components: `AppHeader` gets a gradient bar (`backgroundImage: gradient` on top of a `backgroundColor: brandDeep` fallback; RN 0.88 types it as a string and react-native-web passes it through), a 32px `logo.png` and the "מפגש" wordmark, with white nav links. `Button` gains a `ghost` variant and pressed/disabled/busy styles. `Chip`: selected uses primary. `Field`: focus ring via `onFocus`/`onBlur` state, calling the caller's handlers too. `TutorCard`: initial on primaryTint, price in primary 700, shadow. `BookingCard`: status pill using the semantic colour on its tint (`STATUS_COLOR` keeps its shape). Plus `SlotPicker`, `WeekCalendar`, `ReviewList`, `SignInPrompt` (Button-styled link). All of them use tokens only.
+- New `src/components/States.tsx`: `LoadingState` (brand ActivityIndicator), `EmptyState({title, hint?})` (logo mark at low opacity plus text), `ErrorState({message, onRetry?})` (retry is a secondary Button labelled `נסו שוב`).
+- Screens: swap the existing spinner/empty/error JSX for the State components, keeping the conditions and copy: `index`, `tutor`, `book`, `my-bookings`, `dashboard`, `admin`, `availability`, `become-tutor` (also the `#FFF8C5`/`#DAFBE1` pills → tint tokens), `login` (font/tokens only). Retry is wired only where a fetch function already exists outside an effect: `my-bookings` (`setError(null); reload()`) and `admin` (`setError(null); fetchAdminData().then(apply, …)`). Every `fontWeight: '600'` becomes 500 or 700.
+- `scripts/screenshots.mjs`: default URL `/mifgash/`, out `/workspace/apps/mifgash-screens`, readiness marker `מפגש`, temp prefix `mifgash-chrome-`.
+- `tests/unit/domain.test.ts`: only the `'/yedalio'` literals → `'/mifgash'`. New `tests/unit/theme.test.ts`.
+- `README.md`, `AGENTS.md` (project section, path, screenshots line): rename to Mifgash/`/mifgash/` and mention theme tokens and States. Config-dir references stay.
 
-## 4. Tests to add
-- **Unit:** criterion 2, with `now` passed in and fixed DST dates, so results don't depend on the current date.
-- **Live:** criteria 4a–4m in new `describe` blocks: `availability`, `book_slot`, `concurrency`, `cancel/reschedule`, `reveal`, `reviews`, `search`, `parity`. For the parity check, `test:rls` imports `domain.ts` directly (Node strips the types).
+## 4. Tests
+- New `tests/unit/theme.test.ts`: computes WCAG relative luminance inside the test and checks the pairs from criterion 3. No app helper is added.
+- `domain.test.ts`: path literal only. `test:rls` is unchanged.
 
 ## 5. Verify
 ```bash
 npx tsc --noEmit && npx expo lint && npm test
-npm run db:apply && npm run db:apply          # 2nd: nothing to apply
-npm run seed && npm run seed                  # idempotent
 npm run test:rls
-npm run build:web && ls dist/tutor.html dist/availability.html dist/404.html
+npm run build:web && node -e "console.log(require('./dist/manifest.webmanifest'))" && rg -o "font-display:\s*swap|<title>[^<]*" dist/index.html
+rg -n "#[0-9A-Fa-f]{6}" src/app src/components; rg -n "ידעליו|Yedalio" src public app.json
 npm run check-secrets && bash scripts/check-secrets.sh --self-test
-mkdir -p /tmp/site && rm -rf /tmp/site/yedalio && cp -r dist /tmp/site/yedalio && (npx serve /tmp/site -l 3000 &)
-node scripts/screenshots.mjs --url http://localhost:3000/yedalio/ && ls /workspace/apps/yedalio-screens/v2-*.png   # 5 files
+mkdir -p /tmp/site && rm -rf /tmp/site/mifgash && cp -r dist /tmp/site/mifgash && (npx serve /tmp/site -l 3000 &)
+node scripts/screenshots.mjs --url http://localhost:3000/mifgash/ --out /workspace/apps/mifgash-screens/after
 ```
 
 ## 6. Risks / open questions
-- **Live v1 bookings:** if two requested or accepted v1 rows overlap for the same tutor, adding the exclusion constraint rolls back the whole migration. Before applying, count them with a read-only query. If any exist, the migration marks the older one `cancelled`.
-- **Slot logic exists twice (TypeScript and SQL):** only criterion 4l catches drift between them. Limiting rules to whole 15-minute steps from 06:00 keeps both simple.
-- **`tutor_busy` shows when a tutor is busy,** never who booked. Calmark shows the same. If Gilad objects, the UI would need one free-slots RPC call per day instead.
-- **Reviews show as "תלמיד/ה" with no name,** because other users' profiles stay private. Gilad decides whether names should show.
-- **`tutors_available_on` loops over every approved tutor in SQL.** That is fine for the pilot (about 10 tutors); at scale it needs a cache.
+- **ImageMagick is not on the box** (`convert`/`magick` are missing); Pillow 13 is. The icons are generated with a one-off `python3 -I` script kept in `/workspace/apps/mifgash-work/` (not committed). The output is the same as with ImageMagick.
+- **Supabase auth redirect allow-list** has only `…/yedalio/`. Magic links from `…/mifgash/` will fail until the coordinator adds `https://k4vwm25nw7-code.github.io/mifgash/**`. GitHub Pages does not redirect the old path after the rename.
+- Need to confirm that static `useFonts` emits `font-display: swap` (criterion 4). If it doesn't, add a `<style>` @font-face in `+html.tsx` that points at the bundled TTFs.
