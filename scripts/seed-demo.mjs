@@ -1,6 +1,7 @@
-// Seeds 9 approved DEMO tutors (is_demo=true, name ends with " (דמו)") with
+// Seeds 13 approved DEMO tutors (is_demo=true, name ends with " (דמו)") with
 // realistic calendars: Sun-Thu afternoon/evening hours with a break, Friday
-// mornings for some, and 2-3 lesson types (45/60/90 minutes). Idempotent:
+// mornings for some, and 2-3 lesson types (45/60/90 minutes). Nine teach
+// academic subjects; four teach instruments. Idempotent:
 // re-running updates the same users, updates demo lesson types in place (one
 // per length, so their ids and the bookings that reference them survive) and
 // replaces demo weekly hours. Every demo gets a fake phone and email; the
@@ -25,6 +26,10 @@ const DEMO = [
   { name: 'תמר פרידמן', subjects: ['מתמטיקה'], levels: ['יסודי'], regions: ['יהודה ושומרון'], online: false, in_person: true, price: 90, calendar: { lessons: [45, 60], hours: [['14:00', '16:00'], ['16:30', '19:00']], friday: ['08:00', '11:00'], buffer: 15 } },
   { name: 'דניאל שפירא', avatar: 2, subjects: ['פסיכומטרי כמותי', 'פסיכומטרי מילולי', 'פסיכומטרי אנגלית'], levels: ['פסיכומטרי'], regions: ['אונליין'], online: true, in_person: false, price: 200, calendar: { lessons: [60, 90], hours: [['16:00', '18:30'], ['19:00', '22:00']], friday: ['10:00', '14:00'], buffer: 15 } },
   { name: 'רוני חדד', avatar: 1, subjects: ['ערבית', 'אנגלית'], levels: ['יסודי', 'חטיבת ביניים', 'בגרויות'], regions: ['אונליין', 'מרכז'], online: true, in_person: true, price: 115, calendar: { lessons: [45, 60, 90], hours: [['15:00', '17:00'], ['17:30', '21:00']], friday: null, buffer: 10 } },
+  { name: 'גל עדן', subjects: ['גיטרה', 'יוקולילי'], levels: ['מתחילים', 'ממשיכים'], regions: ['תל אביב'], online: false, in_person: true, price: 150, calendar: { lessons: [45, 60], hours: [['15:00', '18:00'], ['18:30', '21:00']], friday: ['09:00', '12:00'], buffer: 10 } },
+  { name: 'מיכל ארד', subjects: ['פסנתר', 'תאוריה מוזיקלית'], levels: ['מתקדמים'], regions: ['אונליין'], online: true, in_person: false, price: 180, calendar: { lessons: [60, 90], hours: [['16:00', '19:00'], ['19:30', '22:00']], friday: null, buffer: 15 } },
+  { name: 'יובל דהן', avatar: 2, subjects: ['תופים', 'גיטרה בס'], levels: ['מתחילים'], regions: ['מרכז'], online: true, in_person: true, price: 130, calendar: { lessons: [45, 60, 90], hours: [['14:00', '17:00'], ['17:30', '20:30']], friday: ['10:00', '13:00'], buffer: 0 } },
+  { name: 'הדר אלון', avatar: 1, subjects: ['שירה', 'כינור'], levels: ['ממשיכים', 'מתקדמים'], regions: ['חיפה'], online: false, in_person: true, price: 140, calendar: { lessons: [45, 60], hours: [['15:30', '18:30'], ['19:00', '21:30']], friday: null, buffer: 10 } },
 ];
 
 const LESSON_NAMES = { 45: 'שיעור קצר', 60: 'שיעור פרטי', 90: 'שיעור כפול' };
@@ -103,7 +108,8 @@ for (const [i, t] of DEMO.entries()) {
     .maybeSingle();
   if (existingError) throw existingError;
   if (existing && !existing.is_demo) throw new Error(`demo-tutor-${n} has a non-demo tutor profile; refusing to touch it`);
-  const phone = `+97250000000${n}`;
+  // +9725 plus 8 digits. Tutor 10 is +972500000010; concatenating the index breaks there.
+  const phone = `+9725${String(n).padStart(8, '0')}`;
   const tutor = {
     id: user.id,
     display_name: `${t.name} (דמו)`,
