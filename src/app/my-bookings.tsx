@@ -83,7 +83,7 @@ function Contact({ contact }: { contact: TutorPrivate }) {
   );
 }
 
-function ReviewForm({ tutorId, userId, onDone }: { tutorId: string; userId: string; onDone: () => void }) {
+function ReviewForm({ tutorId, userId, onReviewed }: { tutorId: string; userId: string; onReviewed: () => void }) {
   const [rating, setRating] = useState(0);
   const [body, setBody] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -98,11 +98,12 @@ function ReviewForm({ tutorId, userId, onDone }: { tutorId: string; userId: stri
     setError(null);
     try {
       await addReview({ tutorId, studentId: userId, rating, body });
-      onDone();
     } catch {
       setError('שליחת הביקורת נכשלה.');
       setBusy(false);
+      return;
     }
+    onReviewed();
   }
 
   return (
@@ -158,6 +159,13 @@ function StudentBookings({ userId }: { userId: string }) {
     } catch {
       setError('לא הצלחנו לרענן את השיעורים');
     }
+  }
+
+  // The review is saved: hide its form at once, then refresh on the side (a
+  // failed refresh only shows an error).
+  function markReviewed(tutorId: string) {
+    setData((d) => d && { ...d, reviewed: new Set(d.reviewed).add(tutorId) });
+    void reload();
   }
 
   async function cancel(id: string) {
@@ -272,7 +280,7 @@ function StudentBookings({ userId }: { userId: string }) {
           return (
             <BookingCard key={b.id} booking={b}>
               {contact ? <Contact contact={contact} /> : null}
-              {reviewOn.has(b.id) ? <ReviewForm tutorId={b.tutor_id} userId={userId} onDone={reload} /> : null}
+              {reviewOn.has(b.id) ? <ReviewForm tutorId={b.tutor_id} userId={userId} onReviewed={() => markReviewed(b.tutor_id)} /> : null}
             </BookingCard>
           );
         })}
