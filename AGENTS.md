@@ -41,7 +41,7 @@ npm run seed             # idempotent: 9 approved demo tutors with lesson types 
 npm run check-secrets    # secret scan of the git index; also the pre-push hook
 bash scripts/check-secrets.sh --self-test
 node scripts/make-admin.mjs <email>
-node scripts/screenshots.mjs --url http://localhost:3000/mifgash/   # 10 PNGs (3 v1 names + 5 v2-* + states-empty/-loading) to /workspace/apps/mifgash-screens/
+node scripts/screenshots.mjs --url http://localhost:3000/mifgash/   # 11 PNGs (3 v1 names + 5 v2-* + v3-tutor-edit + states-empty/-loading) to /workspace/apps/mifgash-screens/
 ```
 
 Run lint and typecheck before declaring any task done.
@@ -52,7 +52,9 @@ Run lint and typecheck before declaring any task done.
 - `anon`/`authenticated` get `revoke all` first, then only the columns they need. Never grant update on `profiles.role`, `tutors.status`, `tutors.is_demo` or `tutors.price_ils` (a trigger keeps it equal to the cheapest lesson type).
 - Roles and tutor status change only through `admin_set_role` / `admin_set_tutor_status` (security definer, `set search_path = ''`, checks `is_admin()`, execute revoked from `anon`).
 - Every `security definer` function sets `search_path = ''` and uses schema-qualified names.
-- Tutor payment link and contact live in `tutor_private`, readable only by the tutor, admins, and students with a **confirmed** booking with that tutor.
+- A tutor's contact (`tutors.phone`, `email`, `whatsapp`, all optional) is **public** on approved profiles, like the rest of the row. Phones are Israeli mobiles stored as `+9725XXXXXXXX` (`normalizeIsraeliPhone` in `domain.ts`); check constraints enforce the phone and email formats.
+- The tutor payment link lives in `tutor_private` (only `tutor_id`, `payment_url`), readable only by the tutor, admins, and students with a **confirmed** booking with that tutor. Approval needs that row.
+- Photos live in the public `avatars` bucket (300 KB, JPEG/PNG/WebP) at exactly `<uid>/avatar.jpg`: the owner with the `tutor` role may select/insert/update/delete only that object, admins may select and delete, anon has no policy (public URL only). `tutors.photo_url` must be that tutor's own public avatar URL plus `?v=<[0-9a-z]+>` (check constraint, project ref hardcoded); it is written only by `uploadAvatar`/`removeAvatar` in `api.ts`. Test cleanup removes each throwaway user's avatar before deleting the user.
 - Bookings are written **only via RPC**: `book_slot`, `set_booking_status`, `reschedule_booking` (security definer, execute revoked from `anon`). `authenticated` has no insert or update grant on `bookings`.
 - Status moves `pending -> confirmed | declined | cancelled` and `confirmed -> cancelled` (trigger `bookings_guard`). Only the booking's tutor or an admin confirms or declines; they can always cancel. The student cancels or reschedules only while `now() < starts_at - bookings.cancel_window_hours` (copied from the tutor by `bookings_guard` when the booking is created or rescheduled, so students see it even when the tutor is unlisted; the UI reads it from the booking, never from the joined tutor).
 - `bookings_no_overlap` (btree_gist exclusion on `tutor_id` and `blocked = [starts_at, ends_at + buffer)`, for pending and confirmed rows) makes double booking impossible. `create_booking` locks the tutor row (`for no key update`) before its free-slot check, so concurrent losers get `slot not available` (22023), never a deadlock; the constraint (`23P01`) is the backstop.
