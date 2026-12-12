@@ -31,7 +31,6 @@ import {
   normalizeEmail,
   normalizeIsraeliPhone,
   normalizePaymentUrl,
-  parseMaxPrice,
   pgArrayLiteral,
   slotCovered,
   tutorDomains,
@@ -195,22 +194,6 @@ describe('subject vocabulary migration', () => {
     assert.deepEqual(literals('tutors_levels_check'), [...LEVELS, ...MUSIC_LEVELS]);
     assert.equal(/not valid/i.test(sql), false);
     assert.equal(/create policy|grant |enable row level security/i.test(sql), false);
-  });
-});
-
-describe('parseMaxPrice', () => {
-  it('converts positive limits to the equivalent PostgreSQL integer bound', () => {
-    assert.equal(parseMaxPrice('150'), 150);
-    assert.equal(parseMaxPrice(' 80 '), 80);
-    assert.equal(parseMaxPrice('150.75'), 150);
-    assert.equal(parseMaxPrice('0.5'), 0);
-    assert.equal(parseMaxPrice('1e3'), 1000);
-    assert.equal(parseMaxPrice('99999999999'), 2_147_483_647);
-  });
-  it('treats empty, nonpositive and invalid input as no limit', () => {
-    for (const input of ['', '  ', '0', '-5', 'abc', 'Infinity', '1e999']) {
-      assert.equal(parseMaxPrice(input), undefined, input);
-    }
   });
 });
 

@@ -159,12 +159,6 @@ export function tutorQueryFilters(f: TutorFilters): QueryFilter[] {
   return out;
 }
 
-// Prices are stored as PostgreSQL integers; round down for an inclusive cap.
-export function parseMaxPrice(input: string): number | undefined {
-  const n = Number(input);
-  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 2_147_483_647) : undefined;
-}
-
 // Returns a Hebrew error message, or null when the note is valid (it is optional).
 export function validateBooking(input: { note: string }): string | null {
   if (input.note.trim().length > NOTE_MAX) return `ההודעה ארוכה מדי (עד ${NOTE_MAX} תווים)`;
