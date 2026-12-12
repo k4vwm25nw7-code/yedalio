@@ -1,8 +1,9 @@
 import { Link } from 'expo-router';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { Tutor } from '@/lib/domain';
 
+import { Avatar } from './Avatar';
 import { colors, fonts, shadow, type, ui } from './theme';
 
 export function modeLabel(t: Pick<Tutor, 'online' | 'in_person'>): string {
@@ -14,13 +15,7 @@ export function TutorCard({ tutor }: { tutor: Tutor }) {
   return (
     <Link href={{ pathname: '/tutor', params: { id: tutor.id } }} asChild>
       <Pressable style={cardStyle}>
-        {tutor.photo_url ? (
-          <Image source={{ uri: tutor.photo_url }} style={styles.photo} />
-        ) : (
-          <View style={[styles.photo, styles.placeholder]}>
-            <Text style={styles.initial}>{tutor.display_name.charAt(0)}</Text>
-          </View>
-        )}
+        <Avatar name={tutor.display_name} uri={tutor.photo_url} size={56} />
         <View style={styles.body}>
           <Text style={ui.heading}>{tutor.display_name}</Text>
           <Text style={ui.muted} numberOfLines={1}>
@@ -38,9 +33,6 @@ export function TutorCard({ tutor }: { tutor: Tutor }) {
 
 const styles = StyleSheet.create({
   card: { flexDirection: 'row', gap: 12, alignItems: 'center' },
-  photo: { width: 56, height: 56, borderRadius: 28 },
-  placeholder: { backgroundColor: colors.primaryTint, alignItems: 'center', justifyContent: 'center' },
-  initial: { ...type.title, fontSize: 22, lineHeight: 28, color: colors.primary },
   body: { flex: 1, gap: 2 },
   price: { ...type.body, fontSize: 15, fontWeight: fonts.bold, color: colors.primary },
 });
