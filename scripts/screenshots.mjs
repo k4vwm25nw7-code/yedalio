@@ -363,7 +363,8 @@ function buildFixtures(demos, demoCalendar, { tutor }) {
       note: i === 0 ? FIXTURE_NOTE : '',
       status: start > now && i % 3 === 1 ? 'pending' : 'confirmed',
       created_at: now.toISOString(),
-      tutors: { display_name: FIXTURE_TUTOR_NAME, cancel_window_hours: SETTINGS.cancel_window_hours },
+      cancel_window_hours: SETTINGS.cancel_window_hours,
+      tutors: { display_name: FIXTURE_TUTOR_NAME },
       lesson_types: { name: lt.name },
     };
   });
