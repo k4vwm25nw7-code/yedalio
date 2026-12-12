@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Chip } from '@/components/Chip';
 import { Field } from '@/components/Field';
+import { ErrorState, LoadingState } from '@/components/States';
 import { TutorCard } from '@/components/TutorCard';
-import { ui } from '@/components/theme';
+import { colors, type, ui } from '@/components/theme';
 import { availableOn, listApprovedTutors } from '@/lib/api';
 import {
   addDays,
@@ -119,8 +120,8 @@ export default function Browse() {
           inputMode="numeric"
           placeholder="ללא הגבלה"
         />
-        {error ? <Text style={ui.error}>{error}</Text> : null}
-        {!tutors && !error ? <ActivityIndicator /> : null}
+        {error ? <ErrorState message={error} /> : null}
+        {!tutors && !error ? <LoadingState /> : null}
         {tutors ? <Text style={ui.muted}>נמצאו {tutors.length} מורים</Text> : null}
         {tutors?.map((t) => (
           <TutorCard key={t.id} tutor={t} />
@@ -132,6 +133,6 @@ export default function Browse() {
 
 const styles = StyleSheet.create({
   filter: { gap: 6 },
-  filterLabel: { fontSize: 14, fontWeight: '600' },
+  filterLabel: { ...type.label, color: colors.text },
   chips: { gap: 8 },
 });

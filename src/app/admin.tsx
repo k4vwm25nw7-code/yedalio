@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BookingCard } from '@/components/BookingCard';
 import { Button } from '@/components/Button';
 import { SignInPrompt } from '@/components/SignInPrompt';
+import { EmptyState, ErrorState, LoadingState } from '@/components/States';
 import { TutorCard } from '@/components/TutorCard';
 import { ui } from '@/components/theme';
 import { adminSetTutorStatus, listBookings, listPendingTutors, type Booking } from '@/lib/api';
@@ -16,7 +17,7 @@ export default function Admin() {
   const { session, sessionVersion, role, roleLoading, loading } = useAuth();
   if (loading) return null;
   if (!session) return <SignInPrompt message="עמוד הניהול דורש התחברות." />;
-  if (roleLoading) return <ActivityIndicator style={styles.loading} />;
+  if (roleLoading) return <LoadingState />;
   if (role !== 'admin') {
     return (
       <View style={ui.screen}>
@@ -50,6 +51,12 @@ function AdminPanel() {
     };
   }, []);
 
+  // Retry is offered only while the lists have not loaded.
+  function retry() {
+    setError(null);
+    fetchAdminData().then(apply, () => mounted.current && setError('הטעינה נכשלה'));
+  }
+
   async function decide(id: string, status: TutorStatus) {
     setBusyId(id);
     setError(null);
@@ -67,10 +74,10 @@ function AdminPanel() {
     <ScrollView>
       <View style={ui.screen}>
         <Text style={ui.title}>ניהול</Text>
-        {error ? <Text style={ui.error}>{error}</Text> : null}
+        {error ? <ErrorState message={error} onRetry={pending ? undefined : retry} /> : null}
         <Text style={ui.heading}>מורים ממתינים לאישור</Text>
-        {!pending ? <ActivityIndicator /> : null}
-        {pending?.length === 0 ? <Text style={ui.muted}>אין מורים ממתינים.</Text> : null}
+        {!pending ? <LoadingState /> : null}
+        {pending?.length === 0 ? <EmptyState title="אין מורים ממתינים." /> : null}
         {pending?.map((t) => (
           <View key={t.id} style={styles.pending}>
             <TutorCard tutor={t} />
@@ -95,6 +102,5 @@ function AdminPanel() {
 }
 
 const styles = StyleSheet.create({
-  loading: { marginTop: 32 },
   pending: { gap: 8 },
 });

@@ -1,12 +1,13 @@
 import { Link, router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BookingCard } from '@/components/BookingCard';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { SignInPrompt } from '@/components/SignInPrompt';
 import { SlotPicker } from '@/components/SlotPicker';
+import { EmptyState, ErrorState, LoadingState } from '@/components/States';
 import { WeekCalendar } from '@/components/WeekCalendar';
 import { ui } from '@/components/theme';
 import { getCalendar, getTutor, listBookings, setBookingStatus, type Booking, type Calendar } from '@/lib/api';
@@ -75,7 +76,13 @@ function TutorDashboard({ userId }: { userId: string }) {
   );
 
   if (!data || !clock) {
-    return error ? <Text style={[ui.error, styles.pad]}>{error}</Text> : <ActivityIndicator style={styles.pad} />;
+    return error ? (
+      <View style={ui.screen}>
+        <ErrorState message={error} />
+      </View>
+    ) : (
+      <LoadingState />
+    );
   }
   const { tutor, bookings, calendar } = data;
   const today = jerusalemDay(clock);
@@ -211,7 +218,7 @@ function TutorDashboard({ userId }: { userId: string }) {
         ) : (
           <>
             <Text style={ui.heading}>{formatDayLabel(selectedDay)}</Text>
-            {dayBookings.length === 0 ? <Text style={ui.muted}>אין שיעורים ביום הזה.</Text> : null}
+            {dayBookings.length === 0 ? <EmptyState title="אין שיעורים ביום הזה." /> : null}
             {dayBookings.map((b) => (
               <BookingCard key={b.id} booking={b} showTutor={false}>
                 {actions(b)}
@@ -225,6 +232,5 @@ function TutorDashboard({ userId }: { userId: string }) {
 }
 
 const styles = StyleSheet.create({
-  pad: { margin: 16 },
   toolbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
 });

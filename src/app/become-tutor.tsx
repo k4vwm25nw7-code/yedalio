@@ -1,12 +1,13 @@
 import { Link } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Field } from '@/components/Field';
 import { SignInPrompt } from '@/components/SignInPrompt';
-import { colors, ui } from '@/components/theme';
+import { ErrorState, LoadingState } from '@/components/States';
+import { colors, radius, type, ui } from '@/components/theme';
 import { getTutor, getTutorPrivate, saveTutor } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { LEVELS, REGIONS, SUBJECTS, normalizePaymentUrl, type TutorStatus } from '@/lib/domain';
@@ -132,7 +133,15 @@ function TutorForm({ userId, email }: { userId: string; email: string }) {
     };
   }, [userId, email]);
 
-  if (!form) return error ? <Text style={[ui.error, styles.pad]}>{error}</Text> : <ActivityIndicator style={styles.pad} />;
+  if (!form) {
+    return error ? (
+      <View style={ui.screen}>
+        <ErrorState message={error} />
+      </View>
+    ) : (
+      <LoadingState />
+    );
+  }
 
   const update = <K extends keyof Form>(key: K) => (value: Form[K]) => {
     setSaved(false);
@@ -244,11 +253,10 @@ function TutorForm({ userId, email }: { userId: string; email: string }) {
 }
 
 const styles = StyleSheet.create({
-  pad: { margin: 16 },
   group: { gap: 6 },
-  label: { fontSize: 14, fontWeight: '600', color: colors.text },
+  label: { ...type.label, color: colors.text },
   ltr: { textAlign: 'left' },
-  status: { fontSize: 15, padding: 12, borderRadius: 10, overflow: 'hidden' },
-  pending: { backgroundColor: '#FFF8C5', color: colors.warning },
-  approved: { backgroundColor: '#DAFBE1', color: colors.success },
+  status: { ...type.body, fontSize: 15, padding: 12, borderRadius: radius.md, overflow: 'hidden' },
+  pending: { backgroundColor: colors.warningTint, color: colors.warning },
+  approved: { backgroundColor: colors.successTint, color: colors.success },
 });

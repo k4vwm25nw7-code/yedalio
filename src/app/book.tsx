@@ -1,11 +1,12 @@
 import { Link, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Field } from '@/components/Field';
 import { SignInPrompt } from '@/components/SignInPrompt';
-import { colors, ui } from '@/components/theme';
+import { LoadingState } from '@/components/States';
+import { colors, fonts, type, ui } from '@/components/theme';
 import { bookSlot, getBooking, getLessonType, getTutor, rescheduleBooking, type BookingResult } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { NOTE_MAX, validateBooking, type LessonType, type Tutor } from '@/lib/domain';
@@ -34,7 +35,7 @@ export default function BookScreen() {
   const { session, role, roleLoading, loading } = useAuth();
   if (loading) return null;
   if (!session) return <SignInPrompt message="כדי להזמין שיעור יש להתחבר." />;
-  if (roleLoading) return <ActivityIndicator style={styles.loading} />;
+  if (roleLoading) return <LoadingState />;
   // Moving a lesson is allowed for its student, tutor or an admin (checked by the server).
   if (!reschedule && role !== 'student') return <Notice message="רק תלמידים יכולים להזמין שיעורים." />;
   // A new booking names its lesson type; a moved lesson keeps the one stored on the booking.
@@ -111,7 +112,7 @@ function Book({
   }
 
   if (loadFailed) return <Notice message="לא הצלחנו לטעון את פרטי השיעור. נסו שוב מאוחר יותר." />;
-  if (data === undefined) return <ActivityIndicator style={styles.loading} />;
+  if (data === undefined) return <LoadingState />;
   if (data === null) return <Notice message="סוג השיעור לא נמצא." />;
   const { lessonType, tutor } = data;
   if (tutor.status !== 'approved') return <Notice message="המורה עדיין לא אושר/ה ולא ניתן להזמין אצלו/ה." />;
@@ -169,7 +170,6 @@ function Book({
 }
 
 const styles = StyleSheet.create({
-  loading: { marginTop: 32 },
-  when: { fontSize: 17, fontWeight: '600', color: colors.text },
-  price: { fontSize: 18, fontWeight: '700', color: colors.text },
+  when: { ...type.body, fontSize: 17, fontWeight: fonts.medium, color: colors.text },
+  price: { ...type.heading, color: colors.primary },
 });

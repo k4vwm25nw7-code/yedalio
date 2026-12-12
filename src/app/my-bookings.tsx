@@ -1,6 +1,6 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BookingCard } from '@/components/BookingCard';
 import { Button } from '@/components/Button';
@@ -8,6 +8,7 @@ import { Chip } from '@/components/Chip';
 import { Field } from '@/components/Field';
 import { SignInPrompt } from '@/components/SignInPrompt';
 import { SlotPicker } from '@/components/SlotPicker';
+import { EmptyState, ErrorState, LoadingState } from '@/components/States';
 import { ui } from '@/components/theme';
 import {
   addReview,
@@ -198,7 +199,19 @@ function StudentBookings({ userId }: { userId: string }) {
   }
 
   if (!data || !now) {
-    return error ? <Text style={[ui.error, styles.pad]}>{error}</Text> : <ActivityIndicator style={styles.pad} />;
+    return error ? (
+      <View style={ui.screen}>
+        <ErrorState
+          message={error}
+          onRetry={() => {
+            setError(null);
+            void reload();
+          }}
+        />
+      </View>
+    ) : (
+      <LoadingState />
+    );
   }
 
   const { bookings, contacts, reviewed } = data;
@@ -222,7 +235,7 @@ function StudentBookings({ userId }: { userId: string }) {
         {error ? <Text style={ui.error}>{error}</Text> : null}
 
         <Text style={ui.heading}>שיעורים קרובים</Text>
-        {upcoming.length === 0 ? <Text style={ui.muted}>אין שיעורים קרובים.</Text> : null}
+        {upcoming.length === 0 ? <EmptyState title="אין שיעורים קרובים." /> : null}
         {upcoming.map((b) => {
           const changeable = canStudentCancel(b.starts_at, b.cancel_window_hours, now);
           const contact = b.status === 'confirmed' ? contacts[b.tutor_id] : undefined;
@@ -272,7 +285,7 @@ function StudentBookings({ userId }: { userId: string }) {
         })}
 
         <Text style={ui.heading}>שיעורים קודמים</Text>
-        {past.length === 0 ? <Text style={ui.muted}>אין עדיין שיעורים קודמים.</Text> : null}
+        {past.length === 0 ? <EmptyState title="אין עדיין שיעורים קודמים." /> : null}
         {past.map((b) => {
           // Confirmed lessons keep payment and contact details after they end.
           const contact = b.status === 'confirmed' ? contacts[b.tutor_id] : undefined;
@@ -289,6 +302,5 @@ function StudentBookings({ userId }: { userId: string }) {
 }
 
 const styles = StyleSheet.create({
-  pad: { margin: 16 },
   block: { gap: 6, marginTop: 4 },
 });

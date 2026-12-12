@@ -1,12 +1,13 @@
 import { Link } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { Field } from '@/components/Field';
 import { SignInPrompt } from '@/components/SignInPrompt';
-import { colors, ui } from '@/components/theme';
+import { EmptyState, ErrorState, LoadingState } from '@/components/States';
+import { colors, fonts, radius, type, ui } from '@/components/theme';
 import {
   addLessonType,
   addRule,
@@ -106,7 +107,15 @@ function Availability({ userId }: { userId: string }) {
     };
   }, [userId]);
 
-  if (!data) return error ? <Text style={[ui.error, styles.pad]}>{error}</Text> : <ActivityIndicator style={styles.pad} />;
+  if (!data) {
+    return error ? (
+      <View style={ui.screen}>
+        <ErrorState message={error} />
+      </View>
+    ) : (
+      <LoadingState />
+    );
+  }
   if (!data.tutor) {
     return (
       <View style={ui.screen}>
@@ -268,7 +277,7 @@ function LessonTypes({ userId, calendar, run }: SectionProps) {
     <View style={styles.section}>
       <Text style={ui.heading}>סוגי שיעורים ומחירים</Text>
       {calendar.lessonTypes.length === 0 ? (
-        <Text style={ui.muted}>אין עדיין סוגי שיעורים; בלעדיהם אי אפשר להזמין אצלך.</Text>
+        <EmptyState title="אין עדיין סוגי שיעורים; בלעדיהם אי אפשר להזמין אצלך." />
       ) : null}
       {calendar.lessonTypes.map((t) => (
         <View key={t.id} style={[ui.card, styles.line]}>
@@ -337,7 +346,7 @@ function DaysOff({ userId, calendar, run }: SectionProps) {
   return (
     <View style={styles.section}>
       <Text style={ui.heading}>ימי חופש</Text>
-      {calendar.timeOff.length === 0 ? <Text style={ui.muted}>אין ימי חופש מתוכננים.</Text> : null}
+      {calendar.timeOff.length === 0 ? <EmptyState title="אין ימי חופש מתוכננים." /> : null}
       {calendar.timeOff.map((t) => (
         <View key={t.id} style={[ui.card, styles.line]}>
           <Text style={ui.text}>{t.first_day === t.last_day ? t.first_day : `${t.first_day} – ${t.last_day}`}</Text>
@@ -434,11 +443,10 @@ function Rules({ userId, tutor, run }: { userId: string; tutor: Tutor; run: Sect
 }
 
 const styles = StyleSheet.create({
-  pad: { margin: 16 },
   section: { gap: 8, marginTop: 8 },
-  label: { fontSize: 14, fontWeight: '600', color: colors.text },
+  label: { ...type.label, color: colors.text },
   weekday: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36 },
-  weekdayName: { width: 52, fontSize: 15, fontWeight: '600', color: colors.text },
+  weekdayName: { ...type.body, width: 52, fontSize: 15, fontWeight: fonts.medium, color: colors.text },
   flex: { flex: 1 },
   pair: { flexDirection: 'row', gap: 8 },
   pill: {
@@ -447,14 +455,12 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingHorizontal: 10,
     paddingVertical: 4,
-    borderRadius: 14,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primaryTint,
   },
-  pillText: { fontSize: 14, color: colors.text, writingDirection: 'ltr' },
+  pillText: { ...type.small, fontWeight: fonts.medium, color: colors.primary, writingDirection: 'ltr' },
   line: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  remove: { fontSize: 16, color: colors.danger, paddingHorizontal: 4 },
-  edit: { fontSize: 16, color: colors.primary, paddingHorizontal: 4 },
+  remove: { ...type.body, color: colors.danger, paddingHorizontal: 4 },
+  edit: { ...type.body, color: colors.primary, paddingHorizontal: 4 },
   ltr: { textAlign: 'left' },
 });
