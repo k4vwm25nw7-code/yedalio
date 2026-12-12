@@ -15,11 +15,14 @@ import { AvatarError, chooseAndUploadAvatar } from '@/lib/avatar';
 import {
   formatIsraeliPhone,
   LEVELS,
+  MUSIC_LEVELS,
+  MUSIC_SUBJECTS,
   normalizeEmail,
   normalizeIsraeliPhone,
   normalizePaymentUrl,
   REGIONS,
   SUBJECTS,
+  subjectLevelError,
   type TutorContact,
   type TutorStatus,
 } from '@/lib/domain';
@@ -63,11 +66,21 @@ const STATUS_COPY: Record<TutorStatus, string> = {
 
 function validate(f: Form): string | null {
   if (!f.display_name.trim()) return 'יש להזין שם';
-  if (f.subjects.length === 0) return 'יש לבחור לפחות מקצוע אחד';
-  if (f.levels.length === 0) return 'יש לבחור לפחות שלב אחד';
+  const vocabulary = subjectLevelError(f.subjects, f.levels);
+  if (vocabulary) return vocabulary;
   if (f.regions.length === 0) return 'יש לבחור לפחות אזור אחד';
   if (!f.online && !f.in_person) return 'יש לבחור אונליין ו/או פרונטלי';
   return null;
+}
+
+// The tutor stores one subjects list and one levels list. Each group edits
+// only its own vocabulary and leaves the other domain's values in place.
+function valuesIn(all: readonly string[], group: readonly string[]): string[] {
+  return all.filter((v) => group.some((item) => item === v));
+}
+
+function replaceGroup(all: readonly string[], group: readonly string[], next: string[]): string[] {
+  return [...all.filter((v) => !group.some((item) => item === v)), ...next];
 }
 
 type Parsed = { payment_url: string } & TutorContact;
@@ -328,8 +341,30 @@ function TutorForm({ userId }: { userId: string }) {
           <Text style={ui.muted}>אחרי השמירה אפשר להוסיף תמונת פרופיל.</Text>
         )}
         <Field label="קצת עליי" value={form.bio} onChangeText={update('bio')} multiline maxLength={2000} />
-        <MultiSelect label="מקצועות" options={SUBJECTS} value={form.subjects} onChange={update('subjects')} />
-        <MultiSelect label="שלבים" options={LEVELS} value={form.levels} onChange={update('levels')} />
+        <MultiSelect
+          label="מקצועות"
+          options={SUBJECTS}
+          value={valuesIn(form.subjects, SUBJECTS)}
+          onChange={(next) => update('subjects')(replaceGroup(form.subjects, SUBJECTS, next))}
+        />
+        <MultiSelect
+          label="שלבים"
+          options={LEVELS}
+          value={valuesIn(form.levels, LEVELS)}
+          onChange={(next) => update('levels')(replaceGroup(form.levels, LEVELS, next))}
+        />
+        <MultiSelect
+          label="כלי נגינה"
+          options={MUSIC_SUBJECTS}
+          value={valuesIn(form.subjects, MUSIC_SUBJECTS)}
+          onChange={(next) => update('subjects')(replaceGroup(form.subjects, MUSIC_SUBJECTS, next))}
+        />
+        <MultiSelect
+          label="רמות נגינה"
+          options={MUSIC_LEVELS}
+          value={valuesIn(form.levels, MUSIC_LEVELS)}
+          onChange={(next) => update('levels')(replaceGroup(form.levels, MUSIC_LEVELS, next))}
+        />
         <MultiSelect label="אזורים" options={REGIONS} value={form.regions} onChange={update('regions')} />
         <View style={styles.group}>
           <Text style={styles.label}>אופן הלימוד</Text>

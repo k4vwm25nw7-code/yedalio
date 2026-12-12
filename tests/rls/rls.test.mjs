@@ -8,7 +8,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 
-import { addDays, computeSlots, jerusalemDay, zonedToUtc } from '../../src/lib/domain.ts';
+import {
+  addDays,
+  computeSlots,
+  jerusalemDay,
+  MUSIC_SUBJECTS,
+  pgArrayLiteral,
+  SUBJECTS,
+  zonedToUtc,
+} from '../../src/lib/domain.ts';
 import {
   adminClient,
   anonClient,
@@ -1043,6 +1051,87 @@ describe('public contact and photo', () => {
     const { data, error } = await tutor1.client.from('tutor_private').select('*').eq('tutor_id', tutor1.id);
     assert.ifError(error);
     assert.deepEqual(data, [{ tutor_id: tutor1.id, ...PRIVATE }]);
+  });
+});
+
+describe('subject and level vocabulary', () => {
+  const music = { subjects: ['גיטרה', 'יוקולילי'], levels: ['מתחילים', 'ממשיכים'] };
+
+  it('a tutor can insert and update music subjects and levels', async () => {
+    const tutor = await makeUser('tutor', music);
+    const inserted = await admin.from('tutors').select('subjects, levels').eq('id', tutor.id).single();
+    assert.ifError(inserted.error);
+    assert.deepEqual(inserted.data, music);
+    const updated = await tutor.client
+      .from('tutors')
+      .update({ subjects: ['פסנתר', 'תאוריה מוזיקלית', 'מתמטיקה'], levels: ['מתקדמים', 'בגרויות'] })
+      .eq('id', tutor.id)
+      .select('subjects, levels');
+    assert.ifError(updated.error);
+    assert.deepEqual(updated.data, [
+      { subjects: ['פסנתר', 'תאוריה מוזיקלית', 'מתמטיקה'], levels: ['מתקדמים', 'בגרויות'] },
+    ]);
+  });
+
+  it('an unknown subject or level, or music mixed with garbage, is rejected with 23514', async () => {
+    const tutor = await makeUser('tutor', music);
+    const bad = [
+      { subjects: ['מנדולינה'] },
+      { levels: ['על-מתקדמים'] },
+      { subjects: ['גיטרה', 'אשפה'] },
+      { levels: ['מתחילים', 'אשפה'] },
+    ];
+    for (const patch of bad) {
+      const { error } = await tutor.client.from('tutors').update(patch).eq('id', tutor.id);
+      assert.equal(error?.code, '23514', JSON.stringify(patch));
+    }
+    const { data, error } = await admin.from('tutors').select('subjects, levels').eq('id', tutor.id).single();
+    assert.ifError(error);
+    assert.deepEqual(data, music);
+  });
+
+  it('anon overlap on music subjects returns the music demos and not the academic ones', async () => {
+    const { data: demos, error } = await anon
+      .from('tutors')
+      .select('id, subjects')
+      .eq('is_demo', true)
+      .eq('status', 'approved');
+    assert.ifError(error);
+    const musicOnly = demos.filter((d) => d.subjects.every((s) => MUSIC_SUBJECTS.includes(s)));
+    const academicOnly = demos.filter((d) => d.subjects.every((s) => SUBJECTS.includes(s)));
+    assert.equal(musicOnly.length, 4);
+    assert.equal(academicOnly.length, 9);
+    const { data: filtered, error: filterError } = await anon
+      .from('tutors')
+      .select('id')
+      .eq('status', 'approved')
+      .filter('subjects', 'ov', pgArrayLiteral(MUSIC_SUBJECTS));
+    assert.ifError(filterError);
+    const ids = new Set(filtered.map((row) => row.id));
+    for (const row of musicOnly) assert.ok(ids.has(row.id), row.id);
+    for (const row of academicOnly) assert.ok(!ids.has(row.id), row.id);
+  });
+
+  it('a pending music tutor stays invisible to anon', async () => {
+    const tutor = await makeUser('tutor', { subjects: ['שירה'], levels: ['מתחילים'] });
+    assert.deepEqual((await anon.from('tutors').select('id').eq('id', tutor.id)).data, []);
+    const filtered = await anon
+      .from('tutors')
+      .select('id')
+      .eq('id', tutor.id)
+      .filter('subjects', 'ov', pgArrayLiteral(['שירה']));
+    assert.deepEqual(filtered.data, []);
+  });
+
+  it('another user cannot change a tutor subjects', async () => {
+    const tutor = await makeUser('tutor', music);
+    for (const user of [studentA, tutor1]) {
+      const upd = await user.client.from('tutors').update({ subjects: ['פסנתר'] }).eq('id', tutor.id).select('id');
+      assert.deepEqual(upd.data ?? [], []);
+    }
+    const { data, error } = await admin.from('tutors').select('subjects').eq('id', tutor.id).single();
+    assert.ifError(error);
+    assert.deepEqual(data.subjects, music.subjects);
   });
 });
 

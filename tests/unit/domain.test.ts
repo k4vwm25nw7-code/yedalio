@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
@@ -11,22 +12,29 @@ import {
   canTransition,
   computeSlots,
   coverCrop,
+  DOMAINS,
   formatIsraeliPhone,
   gridHours,
   isAllowedImageType,
   jerusalemDay,
   jerusalemParts,
   LEVELS,
+  levelsOf,
+  MUSIC_LEVELS,
+  MUSIC_SUBJECTS,
   parseDay,
   parseTimeOfDay,
   REGIONS,
   SUBJECTS,
+  subjectLevelError,
+  subjectsOf,
   normalizeEmail,
   normalizeIsraeliPhone,
   normalizePaymentUrl,
   parseMaxPrice,
   pgArrayLiteral,
   slotCovered,
+  tutorDomains,
   tutorQueryFilters,
   tutorShareUrl,
   validateBooking,
@@ -42,6 +50,60 @@ describe('constants', () => {
     assert.equal(REGIONS.length, 8);
     assert.equal(LEVELS.length, 4);
     assert.equal(SUBJECTS.length, 15);
+  });
+  it('adds 10 instruments, 3 music levels and two domains', () => {
+    assert.deepEqual(MUSIC_SUBJECTS, [
+      'גיטרה',
+      'פסנתר',
+      'שירה',
+      'תופים',
+      'כינור',
+      'גיטרה בס',
+      'יוקולילי',
+      'סקסופון',
+      'חליל',
+      'תאוריה מוזיקלית',
+    ]);
+    assert.deepEqual(MUSIC_LEVELS, ['מתחילים', 'ממשיכים', 'מתקדמים']);
+    assert.deepEqual(DOMAINS, { academic: 'לימודים', music: 'מוזיקה' });
+    assert.equal(SUBJECTS.length, 15);
+    assert.equal(LEVELS.length, 4);
+  });
+});
+
+describe('domain vocabulary', () => {
+  it('lists each domain on its own', () => {
+    assert.deepEqual(subjectsOf('academic'), SUBJECTS);
+    assert.deepEqual(subjectsOf('music'), MUSIC_SUBJECTS);
+    assert.deepEqual(levelsOf('academic'), LEVELS);
+    assert.deepEqual(levelsOf('music'), MUSIC_LEVELS);
+  });
+  it('reports the domains a tutor actually teaches', () => {
+    assert.deepEqual(tutorDomains([]), []);
+    assert.deepEqual(tutorDomains(['מתמטיקה']), ['academic']);
+    assert.deepEqual(tutorDomains(['גיטרה']), ['music']);
+    assert.deepEqual(tutorDomains(['גיטרה', 'מתמטיקה']), ['academic', 'music']);
+    assert.deepEqual(tutorDomains(['לא קיים']), []);
+    assert.deepEqual(tutorDomains(['לא קיים', 'פסנתר']), ['music']);
+  });
+  it('accepts a consistent academic, music or mixed selection', () => {
+    assert.equal(subjectLevelError(['מתמטיקה'], ['בגרויות']), null);
+    assert.equal(subjectLevelError(['גיטרה', 'יוקולילי'], ['מתחילים']), null);
+    assert.equal(subjectLevelError(['מתמטיקה', 'פסנתר'], ['יסודי', 'מתקדמים']), null);
+  });
+  it('requires a subject, and only known subjects and levels', () => {
+    assert.equal(subjectLevelError([], []), 'יש לבחור לפחות מקצוע אחד');
+    assert.equal(subjectLevelError([], ['מתחילים']), 'יש לבחור לפחות מקצוע אחד');
+    assert.equal(subjectLevelError(['גיטרה', 'לא קיים'], ['מתחילים']), 'יש מקצוע שאינו ברשימה');
+    assert.equal(subjectLevelError(['פסנתר'], ['מתחילים', 'לא קיים']), 'יש שלב שאינו ברשימה');
+  });
+  it('requires a level for each taught domain and a subject for each chosen level', () => {
+    assert.equal(subjectLevelError(['מתמטיקה'], []), 'יש לבחור לפחות שלב אחד');
+    assert.equal(subjectLevelError(['גיטרה'], []), 'יש לבחור לפחות רמת נגינה אחת');
+    assert.equal(subjectLevelError(['גיטרה'], ['יסודי']), 'יש לבחור לפחות רמת נגינה אחת');
+    assert.equal(subjectLevelError(['מתמטיקה', 'פסנתר'], ['בגרויות']), 'יש לבחור לפחות רמת נגינה אחת');
+    assert.equal(subjectLevelError(['גיטרה'], ['מתחילים', 'בגרויות']), 'נבחר שלב בלי מקצוע');
+    assert.equal(subjectLevelError(['מתמטיקה'], ['בגרויות', 'מתקדמים']), 'נבחרה רמת נגינה בלי כלי נגינה');
   });
 });
 
@@ -81,6 +143,58 @@ describe('tutorQueryFilters', () => {
       tutorQueryFilters({ region: 'צפון', level: 'יסודי', subject: 'מתמטיקה', mode: 'online', maxPrice: 1 }).length,
       5,
     );
+  });
+  it('overlaps the domain subject list and combines with the other filters', () => {
+    assert.deepEqual(tutorQueryFilters({ domain: 'music' }), [
+      { column: 'subjects', operator: 'ov', value: pgArrayLiteral(MUSIC_SUBJECTS) },
+    ]);
+    assert.deepEqual(tutorQueryFilters({ domain: 'academic' }), [
+      { column: 'subjects', operator: 'ov', value: pgArrayLiteral(SUBJECTS) },
+    ]);
+    const combined = tutorQueryFilters({
+      domain: 'academic',
+      region: 'צפון',
+      level: 'יסודי',
+      subject: 'מתמטיקה',
+      mode: 'online',
+      maxPrice: 1,
+    });
+    assert.deepEqual(
+      combined.map((f) => [f.column, f.operator]),
+      [
+        ['subjects', 'ov'],
+        ['regions', 'cs'],
+        ['levels', 'cs'],
+        ['subjects', 'cs'],
+        ['online', 'eq'],
+        ['price_ils', 'lte'],
+      ],
+    );
+    assert.equal(combined[0].value, pgArrayLiteral(SUBJECTS));
+    assert.equal(combined[3].value, pgArrayLiteral(['מתמטיקה']));
+  });
+});
+
+describe('subject vocabulary migration', () => {
+  const sql = readFileSync(
+    new URL('../../supabase/migrations/0009_subject_level_vocabulary.sql', import.meta.url),
+    'utf8',
+  );
+
+  function literals(constraint: string): string[] {
+    const at = sql.indexOf(`constraint ${constraint}`);
+    assert.ok(at >= 0, constraint);
+    const arrayAt = sql.indexOf('array[', at);
+    const end = sql.indexOf(']', arrayAt);
+    assert.ok(arrayAt > at && end > arrayAt, constraint);
+    return [...sql.slice(arrayAt, end).matchAll(/'([^']*)'/g)].map((match) => match[1]);
+  }
+
+  it('checks the same subjects and levels as domain.ts, and leaves RLS alone', () => {
+    assert.deepEqual(literals('tutors_subjects_check'), [...SUBJECTS, ...MUSIC_SUBJECTS]);
+    assert.deepEqual(literals('tutors_levels_check'), [...LEVELS, ...MUSIC_LEVELS]);
+    assert.equal(/not valid/i.test(sql), false);
+    assert.equal(/create policy|grant |enable row level security/i.test(sql), false);
   });
 });
 
