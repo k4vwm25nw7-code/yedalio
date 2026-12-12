@@ -48,6 +48,7 @@ const DATE_CHIPS = 7;
 const HERO_HEIGHT = 260;
 const BAR_HEIGHT = 60;
 const SKELETON_CARDS = 4;
+const webScrollHide = { scrollbarWidth: 'none' };
 
 type Query = TutorFilters & { day?: string };
 
@@ -208,7 +209,7 @@ export default function Browse() {
         onScroll={onScroll}
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
-        style={styles.scroll}>
+        style={Platform.OS === 'web' ? (webScrollHide as object) : undefined}>
         <View style={[styles.hero, { height: HERO_HEIGHT + top }]}>
           <Animated.View style={[styles.stage, stageStyle]} />
           <Animated.View style={[styles.heroText, { paddingTop: top + BAR_HEIGHT + space.lg }, titleStyle]}>
@@ -305,9 +306,8 @@ export default function Browse() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  scroll: Platform.OS === 'web' ? { scrollbarWidth: 'none' as const } : undefined,
   hero: { overflow: 'hidden', backgroundColor: colors.brandDeep },
-  stage: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.brandDeep, backgroundImage: heroGradient },
+  stage: { ...StyleSheet.absoluteFill, backgroundColor: colors.brandDeep, backgroundImage: heroGradient },
   heroText: {
     paddingHorizontal: space.xl,
     gap: space.sm,
