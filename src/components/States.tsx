@@ -13,11 +13,12 @@ export function LoadingState() {
   );
 }
 
-export function EmptyState({ title }: { title: string }) {
+export function EmptyState({ title, hint }: { title: string; hint?: string }) {
   return (
     <View style={styles.empty}>
       <Image source={logo} style={styles.mark} />
       <Text style={styles.title}>{title}</Text>
+      {hint ? <Text style={styles.hint}>{hint}</Text> : null}
     </View>
   );
 }
@@ -43,6 +44,7 @@ const styles = StyleSheet.create({
   },
   mark: { width: 40, height: 40, opacity: 0.35 },
   title: { ...type.body, color: colors.muted, textAlign: 'center' },
+  hint: { ...type.small, color: colors.muted, textAlign: 'center' },
   error: {
     gap: space.md,
     padding: space.lg,

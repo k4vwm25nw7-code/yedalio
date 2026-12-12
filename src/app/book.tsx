@@ -5,20 +5,26 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button } from '@/components/Button';
 import { Field } from '@/components/Field';
 import { SignInPrompt } from '@/components/SignInPrompt';
-import { LoadingState } from '@/components/States';
+import { EmptyState, ErrorState, LoadingState } from '@/components/States';
 import { colors, fonts, type, ui } from '@/components/theme';
 import { bookSlot, getBooking, getLessonType, getTutor, rescheduleBooking, type BookingResult } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { NOTE_MAX, validateBooking, type LessonType, type Tutor } from '@/lib/domain';
 import { formatDate, formatTimeRange } from '@/lib/format';
 
+function BrowseLink() {
+  return (
+    <Link href="/" style={ui.link}>
+      לחיפוש מורים
+    </Link>
+  );
+}
+
 function Notice({ message }: { message: string }) {
   return (
     <View style={ui.screen}>
       <Text style={ui.text}>{message}</Text>
-      <Link href="/" style={ui.link}>
-        לחיפוש מורים
-      </Link>
+      <BrowseLink />
     </View>
   );
 }
@@ -111,9 +117,23 @@ function Book({
     );
   }
 
-  if (loadFailed) return <Notice message="לא הצלחנו לטעון את פרטי השיעור. נסו שוב מאוחר יותר." />;
+  if (loadFailed) {
+    return (
+      <View style={ui.screen}>
+        <ErrorState message="לא הצלחנו לטעון את פרטי השיעור. נסו שוב מאוחר יותר." />
+        <BrowseLink />
+      </View>
+    );
+  }
   if (data === undefined) return <LoadingState />;
-  if (data === null) return <Notice message="סוג השיעור לא נמצא." />;
+  if (data === null) {
+    return (
+      <View style={ui.screen}>
+        <EmptyState title="סוג השיעור לא נמצא." />
+        <BrowseLink />
+      </View>
+    );
+  }
   const { lessonType, tutor } = data;
   if (tutor.status !== 'approved') return <Notice message="המורה עדיין לא אושר/ה ולא ניתן להזמין אצלו/ה." />;
   const end = new Date(Date.parse(start) + lessonType.minutes * 60_000);

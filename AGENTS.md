@@ -41,7 +41,7 @@ npm run seed             # idempotent: 9 approved demo tutors with lesson types 
 npm run check-secrets    # secret scan of the git index; also the pre-push hook
 bash scripts/check-secrets.sh --self-test
 node scripts/make-admin.mjs <email>
-node scripts/screenshots.mjs --url http://localhost:3000/mifgash/   # 8 PNGs (3 v1 names + 5 v2-*) to /workspace/apps/mifgash-screens/
+node scripts/screenshots.mjs --url http://localhost:3000/mifgash/   # 10 PNGs (3 v1 names + 5 v2-* + states-empty/-loading) to /workspace/apps/mifgash-screens/
 ```
 
 Run lint and typecheck before declaring any task done.

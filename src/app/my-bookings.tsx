@@ -133,6 +133,8 @@ type Moving = { booking: Booking; tutor: Tutor; calendar: Calendar };
 
 function StudentBookings({ userId }: { userId: string }) {
   const [data, setData] = useState<Data | null>(null);
+  // Fetch failures (retryable via reload) apart from failed actions.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [moving, setMoving] = useState<Moving | null>(null);
@@ -145,8 +147,12 @@ function StudentBookings({ userId }: { userId: string }) {
       let active = true;
       setMoving(null);
       fetchData(userId).then(
-        (loaded) => active && setData(loaded),
-        () => active && setError('לא הצלחנו לטעון את השיעורים'),
+        (loaded) => {
+          if (!active) return;
+          setData(loaded);
+          setLoadError(null);
+        },
+        () => active && setLoadError('לא הצלחנו לטעון את השיעורים'),
       );
       return () => {
         active = false;
@@ -157,8 +163,9 @@ function StudentBookings({ userId }: { userId: string }) {
   async function reload() {
     try {
       setData(await fetchData(userId));
+      setLoadError(null);
     } catch {
-      setError('לא הצלחנו לרענן את השיעורים');
+      setLoadError('לא הצלחנו לרענן את השיעורים');
     }
   }
 
@@ -172,6 +179,7 @@ function StudentBookings({ userId }: { userId: string }) {
   async function cancel(id: string) {
     setBusyId(id);
     setError(null);
+    setLoadError(null);
     try {
       await setBookingStatus(id, 'cancelled');
       await reload();
@@ -198,20 +206,18 @@ function StudentBookings({ userId }: { userId: string }) {
     }
   }
 
+  const loadErrorState = loadError ? (
+    <ErrorState
+      message={loadError}
+      onRetry={() => {
+        setLoadError(null);
+        void reload();
+      }}
+    />
+  ) : null;
+
   if (!data || !now) {
-    return error ? (
-      <View style={ui.screen}>
-        <ErrorState
-          message={error}
-          onRetry={() => {
-            setError(null);
-            void reload();
-          }}
-        />
-      </View>
-    ) : (
-      <LoadingState />
-    );
+    return loadErrorState ? <View style={ui.screen}>{loadErrorState}</View> : <LoadingState />;
   }
 
   const { bookings, contacts, reviewed } = data;
@@ -232,6 +238,7 @@ function StudentBookings({ userId }: { userId: string }) {
     <ScrollView>
       <View style={ui.screen}>
         <Text style={ui.title}>השיעורים שלי</Text>
+        {loadErrorState}
         {error ? <Text style={ui.error}>{error}</Text> : null}
 
         <Text style={ui.heading}>שיעורים קרובים</Text>
