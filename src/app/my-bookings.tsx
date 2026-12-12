@@ -1,5 +1,5 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BookingCard } from '@/components/BookingCard';
@@ -136,6 +136,8 @@ function StudentBookings({ userId }: { userId: string }) {
   // Fetch failures (retryable via reload) apart from failed actions.
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Only the newest fetch (focus or reload) may update data or the load error.
+  const latest = useRef(0);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [moving, setMoving] = useState<Moving | null>(null);
   const now = useNow();
@@ -144,28 +146,31 @@ function StudentBookings({ userId }: { userId: string }) {
   // open slot picker closes because its booking may have moved.
   useFocusEffect(
     useCallback(() => {
-      let active = true;
+      const request = ++latest.current;
       setMoving(null);
       fetchData(userId).then(
         (loaded) => {
-          if (!active) return;
+          if (request !== latest.current) return;
           setData(loaded);
           setLoadError(null);
         },
-        () => active && setLoadError('לא הצלחנו לטעון את השיעורים'),
+        () => request === latest.current && setLoadError('לא הצלחנו לטעון את השיעורים'),
       );
       return () => {
-        active = false;
+        latest.current++;
       };
     }, [userId]),
   );
 
   async function reload() {
+    const request = ++latest.current;
     try {
-      setData(await fetchData(userId));
+      const loaded = await fetchData(userId);
+      if (request !== latest.current) return;
+      setData(loaded);
       setLoadError(null);
     } catch {
-      setLoadError('לא הצלחנו לרענן את השיעורים');
+      if (request === latest.current) setLoadError('לא הצלחנו לרענן את השיעורים');
     }
   }
 

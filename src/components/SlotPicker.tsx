@@ -1,6 +1,6 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { getBusy } from '@/lib/api';
 import {
@@ -21,6 +21,7 @@ import {
 import { formatDayLabel, formatShortDay, formatTime } from '@/lib/format';
 import { useNow } from '@/lib/useNow';
 
+import { EmptyState, ErrorState, LoadingState } from './States';
 import { colors, fonts, radius, space, type, ui } from './theme';
 
 type Props = {
@@ -94,11 +95,11 @@ export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excl
     });
   }, [loaded, now, excludeStart, lessonType.minutes, rules, timeOff, settings]);
 
-  if (failed) return <Text style={ui.error}>לא הצלחנו לטעון את המועדים הפנויים</Text>;
-  if (!loaded || !now) return <ActivityIndicator color={colors.primary} />;
+  if (failed) return <ErrorState message="לא הצלחנו לטעון את המועדים הפנויים" />;
+  if (!loaded || !now) return <LoadingState />;
 
   const firstOpen = days.find((d) => d.slots.length > 0)?.day ?? null;
-  if (!firstOpen) return <Text style={ui.muted}>אין כרגע מועדים פנויים.</Text>;
+  if (!firstOpen) return <EmptyState title="אין כרגע מועדים פנויים." />;
   const day = days.find((d) => d.day === chosenDay && d.slots.length > 0) ?? days.find((d) => d.day === firstOpen)!;
 
   return (

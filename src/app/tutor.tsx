@@ -112,7 +112,7 @@ function TutorProfile({ id }: { id?: string }) {
         {tutor.status !== 'approved' ? (
           <Text style={ui.muted}>הפרופיל ממתין לאישור מנהל ואינו מוצג לציבור.</Text>
         ) : !lessonType ? (
-          <Text style={ui.muted}>המורה עדיין לא הגדיר/ה סוגי שיעורים.</Text>
+          <EmptyState title="המורה עדיין לא הגדיר/ה סוגי שיעורים." />
         ) : (
           <>
             <View style={ui.row}>

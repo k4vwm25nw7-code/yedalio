@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { Review } from '@/lib/api';
 import { averageRating, TIME_ZONE } from '@/lib/domain';
 
+import { EmptyState } from './States';
 import { colors, fonts, type, ui } from './theme';
 
 const stars = (rating: number) => '★'.repeat(rating) + '☆'.repeat(5 - rating);
@@ -14,7 +15,7 @@ export function ReviewList({ reviews }: { reviews: Review[] }) {
     <View style={styles.wrap}>
       <Text style={ui.heading}>ביקורות</Text>
       {average === null ? (
-        <Text style={ui.muted}>עדיין אין ביקורות.</Text>
+        <EmptyState title="עדיין אין ביקורות." />
       ) : (
         <Text style={styles.average}>
           ★ {average} · {reviews.length} ביקורות

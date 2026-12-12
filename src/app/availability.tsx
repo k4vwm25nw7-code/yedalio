@@ -119,7 +119,7 @@ function Availability({ userId }: { userId: string }) {
   if (!data.tutor) {
     return (
       <View style={ui.screen}>
-        <Text style={ui.text}>עדיין אין לך פרופיל מורה.</Text>
+        <EmptyState title="עדיין אין לך פרופיל מורה." />
         <Link href="/become-tutor" style={ui.link}>
           הצטרפות כמורה
         </Link>

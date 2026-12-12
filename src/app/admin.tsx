@@ -76,7 +76,7 @@ function AdminPanel() {
         <Text style={ui.title}>ניהול</Text>
         {error ? <ErrorState message={error} onRetry={pending ? undefined : retry} /> : null}
         <Text style={ui.heading}>מורים ממתינים לאישור</Text>
-        {!pending ? <LoadingState /> : null}
+        {!pending && !error ? <LoadingState /> : null}
         {pending?.length === 0 ? <EmptyState title="אין מורים ממתינים." /> : null}
         {pending?.map((t) => (
           <View key={t.id} style={styles.pending}>
