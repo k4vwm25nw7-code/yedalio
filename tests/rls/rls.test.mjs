@@ -452,14 +452,17 @@ describe('concurrency', () => {
     );
     const ok = results.filter((r) => !r.error);
     assert.equal(ok.length, 1, 'exactly one success');
-    for (const r of results.filter((x) => x.error)) assertNotBooked(r, 'parallel');
-    const { data } = await admin
-      .from('bookings')
-      .select('id')
-      .eq('tutor_id', tutorA.id)
-      .eq('starts_at', slot)
-      .in('status', ['pending', 'confirmed']);
-    assert.equal(data.length, 1, 'exactly one row');
+    // Losers fail on the exclusion constraint or on the free-slot check, nothing else.
+    for (const { error } of results.filter((x) => x.error)) {
+      assert.ok(
+        error.code === '23P01' || (error.code === '22023' && error.message === 'slot not available'),
+        `parallel loser: unexpected error ${error.code} ${error.message}`,
+      );
+    }
+    // Every row at the slot, any status: losers leave no row behind.
+    const { data, error } = await admin.from('bookings').select('id, status').eq('tutor_id', tutorA.id).eq('starts_at', slot);
+    assert.ifError(error);
+    assert.deepEqual(data, [{ id: ok[0].data.booking_id, status: 'pending' }], 'exactly one row');
   });
 
   it('4e: an overlapping slot and a slot inside the buffer are rejected; the next free one is not', async () => {
@@ -535,6 +538,8 @@ describe('book_slot', () => {
   it('4g: only the tutor or an admin can confirm or decline', async () => {
     const a = await setStatus(studentA, pendingId, 'confirmed');
     assert.equal(a.error?.code, '42501', 'the student cannot confirm');
+    const d = await setStatus(studentA, pendingId, 'declined');
+    assert.equal(d.error?.code, '42501', 'the student cannot decline');
     for (const user of [studentB, tutor3]) {
       const r = await setStatus(user, pendingId, 'confirmed');
       assert.equal(r.error?.code, 'P0002', 'third parties do not even see it');
@@ -697,10 +702,13 @@ describe('reviews', () => {
   const review = (rating, body = 'מצוין') =>
     studentR.client.from('reviews').insert({ tutor_id: tutorA.id, student_id: studentR.id, rating, body });
 
-  it('4j: insert fails with no booking, a future confirmed booking, or a cancelled past booking', async () => {
+  it('4j: insert fails with no booking, a future confirmed booking, a lesson in progress, or a cancelled past booking', async () => {
     assert.equal((await review(5)).error?.code, '42501', 'no booking');
     await fixtureBooking({ tutorId: tutorA.id, studentId: studentR.id, startsAt: at(addDays(today, 9), '09:00'), status: 'confirmed' });
     assert.equal((await review(5)).error?.code, '42501', 'future confirmed booking');
+    // Confirmed, started 30 minutes ago, ends in 30 minutes.
+    await fixtureBooking({ tutorId: tutorA.id, studentId: studentR.id, startsAt: new Date(Date.now() - HOUR / 2).toISOString(), status: 'confirmed' });
+    assert.equal((await review(5)).error?.code, '42501', 'lesson in progress');
     await fixtureBooking({ tutorId: tutorA.id, studentId: studentR.id, startsAt: new Date(Date.now() - 72 * HOUR).toISOString(), status: 'cancelled' });
     assert.equal((await review(5)).error?.code, '42501', 'cancelled past booking');
   });
