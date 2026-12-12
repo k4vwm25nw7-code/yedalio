@@ -149,7 +149,7 @@ function TutorDashboard({ userId }: { userId: string }) {
             timeOff={calendar.timeOff}
             excludeStart={b.starts_at}
             onSelect={(start) =>
-              router.push({ pathname: '/book', params: { type: lessonType.id, start, reschedule: b.id } })
+              router.push({ pathname: '/book', params: { start, reschedule: b.id } })
             }
           />
         ) : null}

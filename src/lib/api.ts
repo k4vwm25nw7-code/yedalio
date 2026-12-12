@@ -169,6 +169,11 @@ export async function listBookings(filter: { studentId?: string; tutorId?: strin
   }
 }
 
+// One booking, if the caller may see it (its student, its tutor or an admin).
+export async function getBooking(id: string): Promise<Booking | null> {
+  return check(await getSupabase().from('bookings').select(BOOKING_COLUMNS).eq('id', id).maybeSingle<Booking>());
+}
+
 export async function setBookingStatus(id: string, status: BookingStatus): Promise<void> {
   check(await getSupabase().rpc('set_booking_status', { p_booking: id, p_status: status }));
 }

@@ -6,7 +6,7 @@ import { Button } from '@/components/Button';
 import { Field } from '@/components/Field';
 import { SignInPrompt } from '@/components/SignInPrompt';
 import { colors, ui } from '@/components/theme';
-import { bookSlot, getLessonType, getTutor, rescheduleBooking, type BookingResult } from '@/lib/api';
+import { bookSlot, getBooking, getLessonType, getTutor, rescheduleBooking, type BookingResult } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { NOTE_MAX, validateBooking, type LessonType, type Tutor } from '@/lib/domain';
 import { formatDate, formatTimeRange } from '@/lib/format';
@@ -37,14 +37,15 @@ export default function BookScreen() {
   if (roleLoading) return <ActivityIndicator style={styles.loading} />;
   // Moving a lesson is allowed for its student, tutor or an admin (checked by the server).
   if (!reschedule && role !== 'student') return <Notice message="רק תלמידים יכולים להזמין שיעורים." />;
-  if (!type || !start || Number.isNaN(Date.parse(start))) return <Notice message="המועד לא נמצא." />;
+  // A new booking names its lesson type; a moved lesson keeps the one stored on the booking.
+  if (!(reschedule || type) || !start || Number.isNaN(Date.parse(start))) return <Notice message="המועד לא נמצא." />;
   // Keyed by user and slot so a draft never carries over to another account or slot.
   return (
     <Book
-      key={`${session.user.id}:${type}:${start}:${reschedule ?? ''}`}
-      typeId={type}
-      start={new Date(start).toISOString()}
+      key={`${session.user.id}:${reschedule ? `move:${reschedule}` : type}:${start}`}
+      typeId={reschedule ? undefined : type}
       rescheduleId={reschedule}
+      start={new Date(start).toISOString()}
       isTutor={role === 'tutor'}
     />
   );
@@ -52,15 +53,23 @@ export default function BookScreen() {
 
 type Loaded = { lessonType: LessonType; tutor: Tutor };
 
+// The lesson type a move would use: the one stored on the booking, which the
+// reschedule_booking RPC reads. null if the booking is not visible or has none.
+async function loadLessonType(typeId?: string, rescheduleId?: string): Promise<LessonType | null> {
+  if (!rescheduleId) return typeId ? getLessonType(typeId) : null;
+  const booking = await getBooking(rescheduleId);
+  return booking?.lesson_type_id ? getLessonType(booking.lesson_type_id) : null;
+}
+
 function Book({
   typeId,
-  start,
   rescheduleId,
+  start,
   isTutor,
 }: {
-  typeId: string;
-  start: string;
+  typeId?: string;
   rescheduleId?: string;
+  start: string;
   isTutor: boolean;
 }) {
   const [data, setData] = useState<Loaded | null | undefined>(undefined);
@@ -73,7 +82,7 @@ function Book({
   useEffect(() => {
     let active = true;
     (async () => {
-      const lessonType = await getLessonType(typeId);
+      const lessonType = await loadLessonType(typeId, rescheduleId);
       const tutor = lessonType ? await getTutor(lessonType.tutor_id) : null;
       return lessonType && tutor ? { lessonType, tutor } : null;
     })().then(
@@ -83,7 +92,7 @@ function Book({
     return () => {
       active = false;
     };
-  }, [typeId]);
+  }, [typeId, rescheduleId]);
 
   if (result) {
     const backHref = rescheduleId && isTutor ? '/dashboard' : '/my-bookings';
@@ -114,7 +123,7 @@ function Book({
     if (invalid) return;
     setBusy(true);
     try {
-      setResult(rescheduleId ? await rescheduleBooking(rescheduleId, start) : await bookSlot(typeId, start, note));
+      setResult(rescheduleId ? await rescheduleBooking(rescheduleId, start) : await bookSlot(lessonType.id, start, note));
     } catch (e) {
       setError(bookingError(e instanceof Error ? e.message : ''));
     } finally {
