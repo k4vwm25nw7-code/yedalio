@@ -5,20 +5,22 @@
 // live API would reject. Browser REST and RPC calls (role lookups included) are
 // answered locally: real demo tutors with their real lesson types and hours,
 // plus fixtures (users, the screenshot tutor and its calendar, bookings, busy
-// ranges, reviews) generated relative to now. Browser auth calls are blocked.
+// ranges, reviews) generated relative to now. Avatar images are served from
+// scripts/assets, matched by their ?v= file hash. Browser auth calls are blocked.
 // The script only reads demo tutors with the anon key; nothing is written to
 // the live database. Chrome is cleaned up on completion or interruption.
 //
 // Usage: node scripts/screenshots.mjs [--url http://localhost:3000/mifgash/] [--out DIR]
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-import { addDays, computeSlots, jerusalemDay, weekdayOf, WEEKDAYS, zonedToUtc } from '../src/lib/domain.ts';
+import { addDays, computeSlots, jerusalemDay, MUSIC_SUBJECTS, weekdayOf, WEEKDAYS, zonedToUtc } from '../src/lib/domain.ts';
 
 import { anonClient, SUPABASE_URL } from './lib/supabase-admin.mjs';
 
@@ -41,6 +43,15 @@ if (!TRUSTED_ORIGINS.includes(ORIGIN)) {
   console.error(`Refusing to inject sessions into untrusted origin ${ORIGIN}`);
   process.exit(1);
 }
+// Demo avatars by the ?v= hash the seed puts in their photo_url.
+const AVATAR_FILES = new Map(
+  [1, 2].map((n) => {
+    const file = readFileSync(new URL(`./assets/demo-avatar-${n}.jpg`, import.meta.url));
+    return [createHash('sha256').update(file).digest('hex').slice(0, 12), file];
+  }),
+);
+const AVATAR_PREFIX = '/storage/v1/object/public/avatars/';
+const avatarUrl = (id) => `${SUPABASE_URL}${AVATAR_PREFIX}${id}/avatar.jpg?v=${[...AVATAR_FILES.keys()][0]}`;
 const STORAGE_KEY = `sb-${new URL(SUPABASE_URL).hostname.split('.')[0]}-auth-token`;
 const CDP_TIMEOUT = 5000;
 const stop = new AbortController();
@@ -196,6 +207,20 @@ async function waitForText(cdp, texts, timeoutMs = 20000) {
   throw new Error(`Timed out on ${route} waiting for: ${missing.join(', ')}`);
 }
 
+// Visible photos must have loaded before a capture (the browser serves them
+// from the fixture handler, so this is quick).
+async function waitForImages(cdp, timeoutMs = 20000) {
+  const check = `[...document.images]
+    .filter((img) => img.getBoundingClientRect().top < innerHeight)
+    .every((img) => img.complete && img.naturalWidth > 0)`;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await cdp.eval(check)) return;
+    await sleep(250, undefined, { signal });
+  }
+  throw new Error('Timed out waiting for images');
+}
+
 // Heebo swaps in after first paint and reflows the text, so wait for every
 // weight before tapping (a tap point measured earlier can miss) or capturing.
 // Short synchronous polls, like waitForText, so no evaluation spans a reload.
@@ -283,6 +308,7 @@ async function shoot(cdp, name, { path, session, waitFor, before, waitAfter = []
     await waitForText(cdp, waitAfter);
   }
   if (fullHeight) await growToContent(cdp);
+  await waitForImages(cdp);
   await sleep(500, undefined, { signal });
   const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
   if (fullHeight) await cdp.send('Emulation.setDeviceMetricsOverride', VIEWPORT);
@@ -295,9 +321,9 @@ async function shoot(cdp, name, { path, session, waitFor, before, waitAfter = []
 const PENDING_NAME = 'אורי גולן';
 const FIXTURE_TUTOR_NAME = 'מורה לצילום מסך';
 const FIXTURE_NOTE = 'היי, אשמח לשיעור הכנה לבגרות 5 יחידות במתמטיקה.';
+const FIXTURE_CONTACT = { phone: '+972500000000', email: 'screenshot-tutor@example.com', whatsapp: '+972500000000' };
 const TUTOR_FIELDS = {
   display_name: FIXTURE_TUTOR_NAME,
-  photo_url: null,
   bio: 'מורה למתמטיקה ולפיזיקה, 6 שנות ניסיון.',
   subjects: ['מתמטיקה', 'פיזיקה'],
   levels: ['חטיבת ביניים', 'בגרויות'],
@@ -307,7 +333,7 @@ const TUTOR_FIELDS = {
 };
 const SETTINGS = { buffer_min: 15, horizon_days: 30, min_notice_hours: 12, cancel_window_hours: 24, auto_confirm: false };
 const fixtureTutor = (id, name, status) => ({
-  ...TUTOR_FIELDS, ...SETTINGS, id, display_name: name, price_ils: 120, status, is_demo: false,
+  ...TUTOR_FIELDS, ...FIXTURE_CONTACT, ...SETTINGS, id, display_name: name, photo_url: avatarUrl(id), price_ils: 120, status, is_demo: false,
 });
 const fixtureId = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const base64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -386,7 +412,7 @@ function buildFixtures(demos, demoCalendar, { tutor }) {
       status: start > now && i % 3 === 1 ? 'pending' : 'confirmed',
       created_at: now.toISOString(),
       cancel_window_hours: SETTINGS.cancel_window_hours,
-      tutors: { display_name: FIXTURE_TUTOR_NAME },
+      tutors: { display_name: FIXTURE_TUTOR_NAME, ...FIXTURE_CONTACT },
       lesson_types: { name: lt.name },
     };
   });
@@ -437,6 +463,59 @@ function buildFixtures(demos, demoCalendar, { tutor }) {
   };
 }
 
+// Quoted Postgres array literal, the form pgArrayLiteral emits for `cs` and `ov`.
+function quotedPgArray(literal) {
+  if (!literal.startsWith('{') || !literal.endsWith('}')) return null;
+  const values = [];
+  const body = literal.slice(1, -1);
+  for (let i = 0; i < body.length; ) {
+    if (body[i] !== '"') return null;
+    let value = '';
+    i += 1;
+    while (i < body.length) {
+      if (body[i] === '\\') {
+        value += body[i + 1] ?? '';
+        i += 2;
+        continue;
+      }
+      if (body[i] === '"') break;
+      value += body[i];
+      i += 1;
+    }
+    if (body[i] !== '"') return null;
+    i += 1;
+    values.push(value);
+    if (i === body.length) break;
+    if (body[i] !== ',') return null;
+    i += 1;
+  }
+  return values;
+}
+
+function matchesArrayFilter(values, raw) {
+  const dot = raw.indexOf('.');
+  if (dot < 0) return true;
+  const op = raw.slice(0, dot);
+  if (op !== 'ov' && op !== 'cs') return true;
+  const list = quotedPgArray(raw.slice(dot + 1));
+  if (!list) return false;
+  return op === 'ov' ? values.some((v) => list.includes(v)) : list.every((v) => values.includes(v));
+}
+
+// Domain browse uses subjects=ov.{...}; subject, level and region chips use cs.
+function matchesBrowseFilters(row, params) {
+  for (const [column, field] of [
+    ['subjects', 'subjects'],
+    ['levels', 'levels'],
+    ['regions', 'regions'],
+  ]) {
+    for (const raw of params.getAll(column)) {
+      if (!matchesArrayFilter(row[field], raw)) return false;
+    }
+  }
+  return true;
+}
+
 // Requests of users.waiting stay paused (in flight) until released, so the
 // screen shows its loading state for as long as the shot needs.
 const held = [];
@@ -469,6 +548,19 @@ async function serveFixtures(cdp, demos, fx, users) {
       await cdp.send('Fetch.fulfillRequest', { requestId, responseCode: 204, responseHeaders: cors });
       return;
     }
+    if (pathname.startsWith(AVATAR_PREFIX)) {
+      const file = AVATAR_FILES.get(params.get('v'));
+      if (!file) await cdp.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
+      else {
+        await cdp.send('Fetch.fulfillRequest', {
+          requestId,
+          responseCode: 200,
+          responseHeaders: [{ name: 'Content-Type', value: 'image/jpeg' }],
+          body: file.toString('base64'),
+        });
+      }
+      return;
+    }
     if (pathname === '/rest/v1/bookings' && params.get('student_id') === `eq.${waiting.id}`) {
       held.push(requestId);
       onHeld();
@@ -481,7 +573,9 @@ async function serveFixtures(cdp, demos, fx, users) {
         else if (status === 'eq.pending') rows = [fx.pending];
         else if (status === 'eq.approved') {
           const only = id?.startsWith('in.(') ? id.slice(4, -1).split(',') : null;
-          const list = only ? demos.filter((d) => only.includes(d.id)) : demos;
+          const list = (only ? demos.filter((d) => only.includes(d.id)) : demos).filter((d) =>
+            matchesBrowseFilters(d, params),
+          );
           // Emulate an API cap below the requested page size.
           const limit = Math.min(3, Number(params.get('limit') ?? 3));
           rows = list.slice(offset, offset + limit);
@@ -495,6 +589,9 @@ async function serveFixtures(cdp, demos, fx, users) {
       }
       // getMyRole asks for a single object, not an array.
       if (table === 'profiles' && roles.has(id) && params.get('select') === 'role') rows = { role: roles.get(id) };
+      if (table === 'tutor_private' && tutorFilter) {
+        rows = tutorFilter === tutor.id ? [{ tutor_id: tutor.id, payment_url: 'https://payboxapp.com/screenshot' }] : [];
+      }
       if (table === 'reviews' && tutorFilter) rows = tutorFilter === fx.demo.id ? fx.reviews : [];
       if (table === 'bookings') {
         rows = offset === 0 && (!tutorFilter || tutorFilter === tutor.id) && !params.get('student_id') ? fx.bookings : [];
@@ -521,7 +618,11 @@ async function serveFixtures(cdp, demos, fx, users) {
   });
   // Auth calls are not expected; failing them keeps the fixture sessions local.
   await cdp.send('Fetch.enable', {
-    patterns: [{ urlPattern: `${SUPABASE_URL}/rest/v1/*` }, { urlPattern: `${SUPABASE_URL}/auth/v1/*` }],
+    patterns: [
+      { urlPattern: `${SUPABASE_URL}/rest/v1/*` },
+      { urlPattern: `${SUPABASE_URL}/auth/v1/*` },
+      { urlPattern: `${SUPABASE_URL}${AVATAR_PREFIX}*` },
+    ],
   });
 }
 let chrome;
@@ -561,15 +662,16 @@ try {
     .from('tutors')
     .select(
       'id, display_name, photo_url, bio, subjects, levels, regions, online, in_person, price_ils, status, is_demo, ' +
-        'buffer_min, horizon_days, min_notice_hours, cancel_window_hours, auto_confirm',
+        'phone, email, whatsapp, buffer_min, horizon_days, min_notice_hours, cancel_window_hours, auto_confirm',
     )
     .eq('is_demo', true)
     .eq('status', 'approved')
     .order('created_at', { ascending: false })
     .order('id', { ascending: false });
   if (demoError) throw new Error('Could not load real demo tutors');
-  if (demos.length !== 9) throw new Error(`Expected 9 approved demo tutors, got ${demos.length}`);
+  if (demos.length !== 13) throw new Error(`Expected 13 approved demo tutors, got ${demos.length}`);
   const [demo] = demos;
+  if (!demo.photo_url || !demo.whatsapp) throw new Error('The first demo tutor has no photo or WhatsApp; run npm run seed');
   const [types, hours] = await Promise.all([
     anon.from('lesson_types').select('id, tutor_id, name, minutes, price_ils').eq('tutor_id', demo.id).order('minutes'),
     anon.from('availability_rules').select('id, tutor_id, weekday, start_min, end_min').eq('tutor_id', demo.id).order('weekday').order('start_min'),
@@ -601,8 +703,25 @@ try {
       : `יום ${WEEKDAYS[weekdayOf(fx.searchDay)]} ${searchDate}/${searchMonth}`;
   const [, weekEndMonth, weekEndDate] = addDays(fx.weekStart, 6).split('-').map(Number);
   const weekEndLabel = `${weekEndDate}/${weekEndMonth}`;
-  await shoot(cdp, '1-browse', { path: '', waitFor: ['נמצאו 9 מורים', ...demos.map((row) => row.display_name)] });
-  await shoot(cdp, '2-tutor-profile', { path: `tutor?id=${demo.id}`, waitFor: [demo.display_name, '₪', 'ביקורות'] });
+  const musicDemos = demos.filter((row) => row.subjects.some((s) => MUSIC_SUBJECTS.includes(s)));
+  const academicDemo = demos.find((row) => !musicDemos.includes(row));
+  if (musicDemos.length === 0 || !academicDemo) throw new Error('Expected academic and music demo tutors; run npm run seed');
+  await shoot(cdp, '1-browse', { path: '', waitFor: [`נמצאו ${demos.length} מורים`, 'תחום', ...demos.map((row) => row.display_name)] });
+  await shoot(cdp, 'v4-browse-music', {
+    path: '',
+    waitFor: ['תחום', 'מוזיקה', `נמצאו ${demos.length} מורים`],
+    before: async () => {
+      await tap(cdp, 'מוזיקה');
+      await waitForText(cdp, [`נמצאו ${musicDemos.length} מורים`, ...musicDemos.map((row) => row.display_name)]);
+      const leaked = await cdp.eval(`document.body.innerText.includes(${JSON.stringify(academicDemo.display_name)})`);
+      if (leaked) throw new Error('Music filter still shows an academic tutor');
+    },
+    waitAfter: [`נמצאו ${musicDemos.length} מורים`, musicDemos[0].display_name],
+  });
+  await shoot(cdp, '2-tutor-profile', {
+    path: `tutor?id=${demo.id}`,
+    waitFor: [demo.display_name, '₪', 'ביקורות', 'יצירת קשר', 'שלחו הודעה בוואטסאפ'],
+  });
   await shoot(cdp, 'v2-tutor-slots', {
     path: `tutor?id=${demo.id}`,
     waitFor: [demo.display_name, 'בחירת מועד', 'שעון ישראל'],
@@ -631,12 +750,18 @@ try {
   });
   await shoot(cdp, 'v2-search-date', {
     path: '',
-    waitFor: ['נמצאו 9 מורים', searchLabel],
+    waitFor: [`נמצאו ${demos.length} מורים`, searchLabel],
     before: async () => {
       await tap(cdp, searchLabel);
       await scrollTo(cdp, 'פנוי בתאריך');
     },
     waitAfter: [`נמצאו ${fx.availableOnSearchDay.length} מורים`],
+  });
+  await shoot(cdp, 'v3-tutor-edit', {
+    path: 'become-tutor',
+    session: tutor.session,
+    waitFor: ['פרופיל המורה שלי', 'החלפת תמונה', 'כלי נגינה', 'רמות נגינה', 'פרטי קשר (מוצגים לכולם)', 'זה גם מספר הוואטסאפ שלי'],
+    fullHeight: true,
   });
   await shoot(cdp, '5-admin-pending', {
     path: 'admin',

@@ -45,7 +45,7 @@ export function TutorCard({ tutor, index = 0 }: { tutor: Tutor; index?: number }
       <Link href={{ pathname: '/tutor', params: { id: tutor.id } }} prefetch asChild>
         <PressableScale onPressIn={captureOrigin} style={cardStyle}>
           <View ref={avatarRef}>
-            <Avatar tutor={tutor} size={CARD_AVATAR} />
+            <Avatar name={tutor.display_name} uri={tutor.photo_url} seed={tutor.id} size={CARD_AVATAR} />
           </View>
           <View style={styles.body}>
             <Text ref={nameRef} style={styles.name} numberOfLines={1}>

@@ -1,6 +1,6 @@
 // Throwaway users for RLS tests and screenshots. Every user made here is
-// registered and removed by cleanup(); deleting the auth user cascades to all
-// of its rows.
+// registered and removed by cleanup(), avatar first; deleting the auth user
+// cascades to all of its rows.
 import { randomUUID } from 'node:crypto';
 
 import { adminClient, anonClient, signInAs } from '../scripts/lib/supabase-admin.mjs';
@@ -20,7 +20,7 @@ export const DEFAULT_TUTOR = {
   in_person: false,
 };
 
-export const TUTOR_PRIVATE = { payment_url: 'https://payboxapp.com/test', phone: '050-1234567', email: 'tutor@example.com' };
+export const TUTOR_PRIVATE = { payment_url: 'https://payboxapp.com/test' };
 
 // role: 'student' | 'tutor' | 'admin'. Tutors sign up through their own
 // client (so they start pending) and get no private data yet.
@@ -62,6 +62,11 @@ export function createdUserIds() {
 export async function cleanup() {
   const failures = [];
   for (const id of created) {
+    const { error: storageError } = await admin.storage.from('avatars').remove([`${id}/avatar.jpg`]);
+    if (storageError) {
+      failures.push(`${id} avatar: ${storageError.message}`);
+      continue;
+    }
     const { error } = await admin.auth.admin.deleteUser(id);
     if (error && error.status !== 404) failures.push(`${id}: ${error.message}`);
     else created.delete(id);
@@ -73,7 +78,7 @@ function assertOk({ error }, what) {
   if (error) throw new Error(`${what}: ${error.message}`);
 }
 
-// An approved tutor with private data and a calendar. Settings, lesson types,
+// An approved tutor with a payment link and a calendar. Settings, lesson types,
 // weekly ranges and days off are written by the tutor's own client (through
 // RLS and column grants); only the approval uses the service role.
 // rules: [{ weekday, start_min, end_min }], timeOff: [{ first_day, last_day }].

@@ -5,6 +5,7 @@ import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { BookingCard } from '@/components/BookingCard';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
+import { ContactBlock } from '@/components/ContactBlock';
 import { Field } from '@/components/Field';
 import { SignInPrompt } from '@/components/SignInPrompt';
 import { SlotPicker } from '@/components/SlotPicker';
@@ -43,7 +44,7 @@ export default function MyBookings() {
 
 type Data = {
   bookings: Booking[];
-  contacts: Record<string, TutorPrivate>;
+  payments: Record<string, TutorPrivate>;
   reviewed: Set<string>;
 };
 
@@ -53,15 +54,19 @@ async function fetchData(userId: string): Promise<Data> {
   const privs = await listTutorPrivate(confirmedTutors);
   return {
     bookings,
-    contacts: Object.fromEntries(privs.map((p) => [p.tutor_id, p])),
+    payments: Object.fromEntries(privs.map((p) => [p.tutor_id, p])),
     reviewed: new Set(reviewed),
   };
 }
 
-function Contact({ contact }: { contact: TutorPrivate }) {
+// Payment (confirmed bookings only) and the tutor's public contact, which is
+// null once the tutor is no longer listed.
+function Contact({ booking, payment }: { booking: Booking; payment?: TutorPrivate }) {
   // Stored links can bypass the form, so only render allow-listed hosts.
-  const payment = normalizePaymentUrl(contact.payment_url);
-  const paymentUrl = 'url' in payment ? payment.url : null;
+  const normalized = payment ? normalizePaymentUrl(payment.payment_url) : null;
+  const paymentUrl = normalized && 'url' in normalized ? normalized.url : null;
+  const tutor = booking.tutors;
+  if (!paymentUrl && !(tutor && (tutor.phone || tutor.email || tutor.whatsapp))) return null;
   return (
     <View style={styles.block}>
       <Text style={ui.text}>תשלום וקשר עם המורה:</Text>
@@ -70,16 +75,7 @@ function Contact({ contact }: { contact: TutorPrivate }) {
           לתשלום ב-PayBox / Bit
         </Text>
       ) : null}
-      {contact.phone ? (
-        <Text style={ui.link} onPress={() => Linking.openURL(`tel:${contact.phone}`)}>
-          {contact.phone}
-        </Text>
-      ) : null}
-      {contact.email ? (
-        <Text style={ui.link} onPress={() => Linking.openURL(`mailto:${contact.email}`)}>
-          {contact.email}
-        </Text>
-      ) : null}
+      {tutor ? <ContactBlock contact={tutor} /> : null}
     </View>
   );
 }
@@ -225,7 +221,7 @@ function StudentBookings({ userId }: { userId: string }) {
     return loadErrorState ? <View style={ui.screen}>{loadErrorState}</View> : <LoadingState />;
   }
 
-  const { bookings, contacts, reviewed } = data;
+  const { bookings, payments, reviewed } = data;
   const isUpcoming = (b: Booking) => ACTIVE_STATUSES.includes(b.status) && Date.parse(b.ends_at) > now.getTime();
   const upcoming = bookings.filter(isUpcoming);
   const past = bookings.filter((b) => !isUpcoming(b)).reverse();
@@ -250,13 +246,12 @@ function StudentBookings({ userId }: { userId: string }) {
         {upcoming.length === 0 ? <EmptyState title="אין שיעורים קרובים." /> : null}
         {upcoming.map((b) => {
           const changeable = canStudentCancel(b.starts_at, b.cancel_window_hours, now);
-          const contact = b.status === 'confirmed' ? contacts[b.tutor_id] : undefined;
           // The picker shows only while the booking can still be moved (live clock).
           const pickerOpen = changeable && moving?.booking.id === b.id;
           const lessonType = pickerOpen ? moving.calendar.lessonTypes.find((t) => t.id === b.lesson_type_id) : undefined;
           return (
             <BookingCard key={b.id} booking={b}>
-              {contact ? <Contact contact={contact} /> : null}
+              {b.status === 'confirmed' ? <Contact booking={b} payment={payments[b.tutor_id]} /> : null}
               <View style={ui.row}>
                 <Button
                   title="ביטול"
@@ -300,10 +295,9 @@ function StudentBookings({ userId }: { userId: string }) {
         {past.length === 0 ? <EmptyState title="אין עדיין שיעורים קודמים." /> : null}
         {past.map((b) => {
           // Confirmed lessons keep payment and contact details after they end.
-          const contact = b.status === 'confirmed' ? contacts[b.tutor_id] : undefined;
           return (
             <BookingCard key={b.id} booking={b}>
-              {contact ? <Contact contact={contact} /> : null}
+              {b.status === 'confirmed' ? <Contact booking={b} payment={payments[b.tutor_id]} /> : null}
               {reviewOn.has(b.id) ? <ReviewForm tutorId={b.tutor_id} userId={userId} onReviewed={() => markReviewed(b.tutor_id)} /> : null}
             </BookingCard>
           );

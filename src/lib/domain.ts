@@ -32,6 +32,67 @@ export const SUBJECTS = [
   'פסיכומטרי אנגלית',
 ] as const;
 
+// Music is a second domain. A tutor may list subjects from both.
+export const MUSIC_LEVELS = ['מתחילים', 'ממשיכים', 'מתקדמים'] as const;
+
+export const MUSIC_SUBJECTS = [
+  'גיטרה',
+  'פסנתר',
+  'שירה',
+  'תופים',
+  'כינור',
+  'גיטרה בס',
+  'יוקולילי',
+  'סקסופון',
+  'חליל',
+  'תאוריה מוזיקלית',
+] as const;
+
+export const DOMAINS = {
+  academic: 'לימודים',
+  music: 'מוזיקה',
+} as const;
+
+export type Domain = keyof typeof DOMAINS;
+
+const listed = (list: readonly string[], value: string) => list.some((item) => item === value);
+
+export function subjectsOf(domain: Domain): readonly string[] {
+  return domain === 'academic' ? SUBJECTS : MUSIC_SUBJECTS;
+}
+
+export function levelsOf(domain: Domain): readonly string[] {
+  return domain === 'academic' ? LEVELS : MUSIC_LEVELS;
+}
+
+// Academic first, then music, when the tutor teaches both.
+export function tutorDomains(subjects: readonly string[]): Domain[] {
+  const domains: Domain[] = [];
+  if (subjects.some((s) => listed(SUBJECTS, s))) domains.push('academic');
+  if (subjects.some((s) => listed(MUSIC_SUBJECTS, s))) domains.push('music');
+  return domains;
+}
+
+function levelDomain(level: string): Domain | null {
+  if (listed(LEVELS, level)) return 'academic';
+  if (listed(MUSIC_LEVELS, level)) return 'music';
+  return null;
+}
+
+// Hebrew error, or null when every selected subject has a level of its domain
+// and every selected level has a subject of its domain.
+export function subjectLevelError(subjects: readonly string[], levels: readonly string[]): string | null {
+  if (subjects.length === 0) return 'יש לבחור לפחות מקצוע אחד';
+  if (subjects.some((s) => !listed(SUBJECTS, s) && !listed(MUSIC_SUBJECTS, s))) return 'יש מקצוע שאינו ברשימה';
+  if (levels.some((l) => levelDomain(l) === null)) return 'יש שלב שאינו ברשימה';
+  const domains = tutorDomains(subjects);
+  if (domains.includes('academic') && !levels.some((l) => listed(LEVELS, l))) return 'יש לבחור לפחות שלב אחד';
+  if (domains.includes('music') && !levels.some((l) => listed(MUSIC_LEVELS, l))) return 'יש לבחור לפחות רמת נגינה אחת';
+  if (levels.some((l) => levelDomain(l) === 'academic') && !domains.includes('academic')) return 'נבחר שלב בלי מקצוע';
+  if (levels.some((l) => levelDomain(l) === 'music') && !domains.includes('music')) return 'נבחרה רמת נגינה בלי כלי נגינה';
+  return null;
+}
+
 // Payment links must be https on one of these domains or their subdomains.
 export const PAYMENT_HOSTS = ['payboxapp.com', 'bit.co.il', 'bitpay.co.il'] as const;
 
@@ -57,9 +118,18 @@ export type Tutor = {
   price_ils: number | null;
   status: TutorStatus;
   is_demo: boolean;
-} & TutorSettings;
+} & TutorContact &
+  TutorSettings;
+
+// Public contact details, all optional. Phones are stored as +9725XXXXXXXX.
+export type TutorContact = {
+  phone: string | null;
+  email: string | null;
+  whatsapp: string | null;
+};
 
 export type TutorFilters = {
+  domain?: Domain;
   region?: string;
   level?: string;
   subject?: string;
@@ -68,7 +138,8 @@ export type TutorFilters = {
 };
 
 // A PostgREST filter: `column=operator.value` in the query string.
-export type QueryFilter = { column: string; operator: 'cs' | 'eq' | 'lte'; value: string };
+// `ov` is array overlap, so a tutor who teaches both domains matches either.
+export type QueryFilter = { column: string; operator: 'cs' | 'eq' | 'lte' | 'ov'; value: string };
 
 // Postgres array literal with every element quoted, so spaces, commas, braces
 // and quotes (e.g. 'תנ"ך') survive as one element.
@@ -79,6 +150,7 @@ export function pgArrayLiteral(values: readonly string[]): string {
 // Server-side browse filters for the tutors table.
 export function tutorQueryFilters(f: TutorFilters): QueryFilter[] {
   const out: QueryFilter[] = [];
+  if (f.domain) out.push({ column: 'subjects', operator: 'ov', value: pgArrayLiteral(subjectsOf(f.domain)) });
   if (f.region) out.push({ column: 'regions', operator: 'cs', value: pgArrayLiteral([f.region]) });
   if (f.level) out.push({ column: 'levels', operator: 'cs', value: pgArrayLiteral([f.level]) });
   if (f.subject) out.push({ column: 'subjects', operator: 'cs', value: pgArrayLiteral([f.subject]) });
@@ -115,6 +187,51 @@ export function normalizePaymentUrl(input: string): { url: string } | { error: s
     !parsed.password &&
     PAYMENT_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
   return allowed ? { url: parsed.href } : { error: 'יש להזין קישור PayBox או Bit' };
+}
+
+// Contact and photo ---------------------------------------------------------
+
+export const EMAIL_MAX = 254;
+export const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export const AVATAR_SIZE = 512;
+export const AVATAR_MAX_BYTES = 300 * 1024;
+
+// Israeli mobile numbers only: 05X-XXXXXXX with optional spaces and dashes,
+// or +9725… / 9725…. Mirrored in SQL by the 0007 backfill.
+export function normalizeIsraeliPhone(input: string): { phone: string } | { error: string } {
+  const digits = input.replace(/[\s-]/g, '');
+  const match = /^0(5\d{8})$/.exec(digits) ?? /^\+?972(5\d{8})$/.exec(digits);
+  if (!match) return { error: 'יש להזין מספר נייד ישראלי, למשל 050-1234567' };
+  return { phone: `+972${match[1]}` };
+}
+
+// "+972501234567" -> "050-1234567"
+export function formatIsraeliPhone(phone: string): string {
+  const local = `0${phone.slice(4)}`;
+  return `${local.slice(0, 3)}-${local.slice(3)}`;
+}
+
+// "+972501234567" -> "https://wa.me/972501234567"
+export function whatsappLink(phone: string): string {
+  return `https://wa.me/${phone.slice(1)}`;
+}
+
+export function normalizeEmail(input: string): { email: string } | { error: string } {
+  const email = input.trim();
+  if (email.length > EMAIL_MAX || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { error: 'כתובת המייל אינה תקינה' };
+  }
+  return { email };
+}
+
+export function isAllowedImageType(mime: string): boolean {
+  return (AVATAR_TYPES as readonly string[]).includes(mime);
+}
+
+// The centred square of a width x height image, for a cover crop.
+export function coverCrop(width: number, height: number): { sx: number; sy: number; size: number } {
+  const size = Math.min(width, height);
+  return { sx: Math.floor((width - size) / 2), sy: Math.floor((height - size) / 2), size };
 }
 
 const TRANSITIONS: Record<BookingStatus, readonly BookingStatus[]> = {

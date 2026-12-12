@@ -1,14 +1,13 @@
 import { Image } from 'expo-image';
+import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-
-import type { Tutor } from '@/lib/domain';
 
 import { avatarGradient, avatarGradients, colors, fonts, shadow } from './theme';
 
-// The same tutor always gets the same gradient.
-function paletteIndex(id: string): number {
+// The same seed always gets the same gradient.
+function paletteIndex(seed: string): number {
   let hash = 0;
-  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
   return hash % avatarGradients.length;
 }
 
@@ -22,27 +21,40 @@ function initials(name: string): string {
     .join('');
 }
 
-type Props = { tutor: Pick<Tutor, 'id' | 'display_name' | 'photo_url'>; size: number };
+type Props = {
+  name: string;
+  uri: string | null;
+  size: number;
+  // Picks the monogram gradient (a tutor id); defaults to the name.
+  seed?: string;
+};
 
-// Photo, or a gradient monogram from the brand palette.
-export function Avatar({ tutor, size }: Props) {
+// The photo, or a gradient monogram from the brand palette when there is no
+// photo or it fails to load.
+export function Avatar({ name, uri, size, seed = name }: Props) {
+  const [failed, setFailed] = useState<string | null>(null);
   const frame = { width: size, height: size, borderRadius: size / 2 };
-  if (tutor.photo_url) {
+  if (uri && failed !== uri) {
     return (
       <View style={[styles.frame, frame]}>
-        <Image source={{ uri: tutor.photo_url }} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} />
+        <Image
+          source={{ uri }}
+          alt={name}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          transition={150}
+          onError={() => setFailed(uri)}
+        />
       </View>
     );
   }
-  const stops = avatarGradients[paletteIndex(tutor.id)];
+  const stops = avatarGradients[paletteIndex(seed)];
   return (
     <View
       style={[styles.frame, frame, { backgroundColor: stops[0], backgroundImage: avatarGradient(stops) }]}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants">
-      <Text style={[styles.initials, { fontSize: size * 0.36, lineHeight: size * 0.44 }]}>
-        {initials(tutor.display_name)}
-      </Text>
+      <Text style={[styles.initials, { fontSize: size * 0.36, lineHeight: size * 0.44 }]}>{initials(name)}</Text>
     </View>
   );
 }

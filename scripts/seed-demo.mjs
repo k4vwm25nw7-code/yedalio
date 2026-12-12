@@ -1,13 +1,21 @@
-// Seeds 9 approved DEMO tutors (is_demo=true, name ends with " (דמו)") with
+// Seeds 13 approved DEMO tutors (is_demo=true, name ends with " (דמו)") with
 // realistic calendars: Sun-Thu afternoon/evening hours with a break, Friday
-// mornings for some, and 2-3 lesson types (45/60/90 minutes). Idempotent:
+// mornings for some, and 2-3 lesson types (45/60/90 minutes). Nine teach
+// academic subjects; four teach instruments. Idempotent:
 // re-running updates the same users, updates demo lesson types in place (one
 // per length, so their ids and the bookings that reference them survive) and
-// replaces demo weekly hours. Sends no email.
+// replaces demo weekly hours. Every demo gets a fake phone and email; the
+// two shown first in browse also get WhatsApp and an abstract avatar from
+// scripts/assets, whose ?v= is a hash of the file so reruns keep the same URL.
+// Sends no email.
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
 import { adminClient, ensureUser } from './lib/supabase-admin.mjs';
 
 // hours: Sun-Thu ranges as [start, end] in "HH:MM"; friday: optional Friday range.
 // lessons: which of the 45/60/90-minute types to offer; price is the 60-minute price.
+// avatar: optional n of scripts/assets/demo-avatar-n.jpg (also turns on WhatsApp).
 const DEMO = [
   { name: 'נועה כהן', subjects: ['מתמטיקה', 'פיזיקה'], levels: ['בגרויות'], regions: ['צפון'], online: false, in_person: true, price: 140, calendar: { lessons: [60, 90], hours: [['15:00', '18:00'], ['18:30', '21:00']], friday: ['09:00', '13:00'], buffer: 15 } },
   { name: 'יואב לוי', subjects: ['אנגלית'], levels: ['יסודי', 'חטיבת ביניים'], regions: ['חיפה'], online: true, in_person: true, price: 110, calendar: { lessons: [45, 60], hours: [['14:00', '17:30'], ['18:00', '20:00']], friday: null, buffer: 10 } },
@@ -16,8 +24,12 @@ const DEMO = [
   { name: 'שירה פרץ', subjects: ['היסטוריה', 'אזרחות', 'תנ"ך'], levels: ['בגרויות'], regions: ['ירושלים'], online: false, in_person: true, price: 100, calendar: { lessons: [60, 90], hours: [['15:30', '18:30'], ['19:00', '21:00']], friday: ['09:00', '12:00'], buffer: 10 } },
   { name: 'עומר ביטון', subjects: ['כימיה', 'ביולוגיה'], levels: ['חטיבת ביניים', 'בגרויות'], regions: ['דרום'], online: true, in_person: true, price: 130, calendar: { lessons: [45, 60, 90], hours: [['14:30', '17:00'], ['17:30', '20:30']], friday: null, buffer: 0 } },
   { name: 'תמר פרידמן', subjects: ['מתמטיקה'], levels: ['יסודי'], regions: ['יהודה ושומרון'], online: false, in_person: true, price: 90, calendar: { lessons: [45, 60], hours: [['14:00', '16:00'], ['16:30', '19:00']], friday: ['08:00', '11:00'], buffer: 15 } },
-  { name: 'דניאל שפירא', subjects: ['פסיכומטרי כמותי', 'פסיכומטרי מילולי', 'פסיכומטרי אנגלית'], levels: ['פסיכומטרי'], regions: ['אונליין'], online: true, in_person: false, price: 200, calendar: { lessons: [60, 90], hours: [['16:00', '18:30'], ['19:00', '22:00']], friday: ['10:00', '14:00'], buffer: 15 } },
-  { name: 'רוני חדד', subjects: ['ערבית', 'אנגלית'], levels: ['יסודי', 'חטיבת ביניים', 'בגרויות'], regions: ['אונליין', 'מרכז'], online: true, in_person: true, price: 115, calendar: { lessons: [45, 60, 90], hours: [['15:00', '17:00'], ['17:30', '21:00']], friday: null, buffer: 10 } },
+  { name: 'דניאל שפירא', avatar: 2, subjects: ['פסיכומטרי כמותי', 'פסיכומטרי מילולי', 'פסיכומטרי אנגלית'], levels: ['פסיכומטרי'], regions: ['אונליין'], online: true, in_person: false, price: 200, calendar: { lessons: [60, 90], hours: [['16:00', '18:30'], ['19:00', '22:00']], friday: ['10:00', '14:00'], buffer: 15 } },
+  { name: 'רוני חדד', avatar: 1, subjects: ['ערבית', 'אנגלית'], levels: ['יסודי', 'חטיבת ביניים', 'בגרויות'], regions: ['אונליין', 'מרכז'], online: true, in_person: true, price: 115, calendar: { lessons: [45, 60, 90], hours: [['15:00', '17:00'], ['17:30', '21:00']], friday: null, buffer: 10 } },
+  { name: 'גל עדן', subjects: ['גיטרה', 'יוקולילי'], levels: ['מתחילים', 'ממשיכים'], regions: ['תל אביב'], online: false, in_person: true, price: 150, calendar: { lessons: [45, 60], hours: [['15:00', '18:00'], ['18:30', '21:00']], friday: ['09:00', '12:00'], buffer: 10 } },
+  { name: 'מיכל ארד', subjects: ['פסנתר', 'תאוריה מוזיקלית'], levels: ['מתקדמים'], regions: ['אונליין'], online: true, in_person: false, price: 180, calendar: { lessons: [60, 90], hours: [['16:00', '19:00'], ['19:30', '22:00']], friday: null, buffer: 15 } },
+  { name: 'יובל דהן', avatar: 2, subjects: ['תופים', 'גיטרה בס'], levels: ['מתחילים'], regions: ['מרכז'], online: true, in_person: true, price: 130, calendar: { lessons: [45, 60, 90], hours: [['14:00', '17:00'], ['17:30', '20:30']], friday: ['10:00', '13:00'], buffer: 0 } },
+  { name: 'הדר אלון', avatar: 1, subjects: ['שירה', 'כינור'], levels: ['ממשיכים', 'מתקדמים'], regions: ['חיפה'], online: false, in_person: true, price: 140, calendar: { lessons: [45, 60], hours: [['15:30', '18:30'], ['19:00', '21:30']], friday: null, buffer: 10 } },
 ];
 
 const LESSON_NAMES = { 45: 'שיעור קצר', 60: 'שיעור פרטי', 90: 'שיעור כפול' };
@@ -75,6 +87,17 @@ async function replaceRows(table, tutorId, rows) {
 
 const admin = adminClient();
 
+// Uploads the demo avatar to <uid>/avatar.jpg and returns its photo_url.
+async function uploadAvatar(tutorId, n) {
+  const file = readFileSync(new URL(`./assets/demo-avatar-${n}.jpg`, import.meta.url));
+  const path = `${tutorId}/avatar.jpg`;
+  const bucket = admin.storage.from('avatars');
+  const { error } = await bucket.upload(path, file, { contentType: 'image/jpeg', upsert: true, cacheControl: '3600' });
+  if (error) throw error;
+  const v = createHash('sha256').update(file).digest('hex').slice(0, 12);
+  return `${bucket.getPublicUrl(path).data.publicUrl}?v=${v}`;
+}
+
 for (const [i, t] of DEMO.entries()) {
   const n = i + 1;
   const user = await ensureUser(admin, `demo-tutor-${n}@example.com`);
@@ -85,10 +108,15 @@ for (const [i, t] of DEMO.entries()) {
     .maybeSingle();
   if (existingError) throw existingError;
   if (existing && !existing.is_demo) throw new Error(`demo-tutor-${n} has a non-demo tutor profile; refusing to touch it`);
+  // +9725 plus 8 digits. Tutor 10 is +972500000010; concatenating the index breaks there.
+  const phone = `+9725${String(n).padStart(8, '0')}`;
   const tutor = {
     id: user.id,
     display_name: `${t.name} (דמו)`,
-    photo_url: null,
+    photo_url: t.avatar ? await uploadAvatar(user.id, t.avatar) : null,
+    phone,
+    email: `demo-tutor-${n}@example.com`,
+    whatsapp: t.avatar ? phone : null,
     bio: `פרופיל הדגמה. ${t.name} מלמד/ת ${t.subjects.join(', ')} בסבלנות ובגישה אישית.`,
     subjects: t.subjects,
     levels: t.levels,
@@ -105,15 +133,9 @@ for (const [i, t] of DEMO.entries()) {
   };
   const { error: tutorError } = await admin.from('tutors').upsert(tutor, { onConflict: 'id' });
   if (tutorError) throw tutorError;
-  const { error: privError } = await admin.from('tutor_private').upsert(
-    {
-      tutor_id: user.id,
-      payment_url: `https://payboxapp.com/demo-${n}`,
-      phone: `050-000000${n}`,
-      email: `demo-tutor-${n}@example.com`,
-    },
-    { onConflict: 'tutor_id' },
-  );
+  const { error: privError } = await admin
+    .from('tutor_private')
+    .upsert({ tutor_id: user.id, payment_url: `https://payboxapp.com/demo-${n}` }, { onConflict: 'tutor_id' });
   if (privError) throw privError;
   // Lesson types first: their trigger sets tutors.price_ils to the cheapest one.
   await syncLessonTypes(user.id, lessonTypesFor(user.id, t.price, t.calendar));

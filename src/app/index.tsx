@@ -26,10 +26,16 @@ import { colors, fonts, heroGradient, radius, space, type, ui } from '@/componen
 import { availableOn, listApprovedTutors } from '@/lib/api';
 import {
   addDays,
+  DOMAINS,
   LEVELS,
+  levelsOf,
+  MUSIC_LEVELS,
+  MUSIC_SUBJECTS,
   parseMaxPrice,
   REGIONS,
   SUBJECTS,
+  subjectsOf,
+  type Domain,
   type Tutor,
   type TutorFilters,
 } from '@/lib/domain';
@@ -39,6 +45,11 @@ import { useToday } from '@/lib/useToday';
 const logo = require('@/assets/images/logo.png');
 
 const asOptions = (list: readonly string[]) => list.map((v) => ({ value: v, label: v }));
+const DOMAIN_OPTIONS = [
+  { value: 'all', label: 'הכל' },
+  { value: 'academic', label: DOMAINS.academic },
+  { value: 'music', label: DOMAINS.music },
+] as const;
 const MODES = [
   { value: 'online', label: 'אונליין' },
   { value: 'in_person', label: 'פרונטלי' },
@@ -151,7 +162,7 @@ export default function Browse() {
 
   const set = <K extends keyof TutorFilters>(key: K) => (v: TutorFilters[K]) =>
     setFilters((f) => ({ ...f, [key]: v }));
-  const activeCount = [filters.region, filters.level, filters.subject, filters.mode, day, price].filter(
+  const activeCount = [filters.domain, filters.region, filters.level, filters.subject, filters.mode, day, price].filter(
     (v) => v !== undefined,
   ).length;
   const clearAll = () => {
@@ -203,6 +214,18 @@ export default function Browse() {
     opacity: interpolate(scrollY.value, [COLLAPSE_DISTANCE * 0.55, COLLAPSE_DISTANCE], [0, 1], Extrapolation.CLAMP),
   }));
 
+  // "הכל" is no domain. A subject or level outside the new domain is cleared.
+  const setDomain = (next: Domain | undefined) =>
+    setFilters((f) => ({
+      ...f,
+      domain: next,
+      subject: !next || (f.subject !== undefined && subjectsOf(next).some((s) => s === f.subject)) ? f.subject : undefined,
+      level: !next || (f.level !== undefined && levelsOf(next).some((l) => l === f.level)) ? f.level : undefined,
+    }));
+
+  const subjectList = filters.domain ? subjectsOf(filters.domain) : [...SUBJECTS, ...MUSIC_SUBJECTS];
+  const levelList = filters.domain ? levelsOf(filters.domain) : [...LEVELS, ...MUSIC_LEVELS];
+
   return (
     <View style={styles.screen}>
       <Animated.ScrollView
@@ -224,7 +247,7 @@ export default function Browse() {
           <View style={styles.column}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickRow}>
               <FilterButton count={activeCount} onPress={() => setSheetOpen(true)} />
-              {SUBJECTS.map((s) => (
+              {subjectList.map((s) => (
                 <Chip
                   key={s}
                   label={s}
@@ -287,9 +310,15 @@ export default function Browse() {
             </View>
           </View>
         }>
+        <ChipGroup
+          label="תחום"
+          options={DOMAIN_OPTIONS}
+          value={filters.domain ?? 'all'}
+          onChange={(v) => setDomain(v === 'academic' || v === 'music' ? v : undefined)}
+        />
         <ChipGroup label="אזור" options={asOptions(REGIONS)} value={filters.region} onChange={set('region')} />
-        <ChipGroup label="שלב" options={asOptions(LEVELS)} value={filters.level} onChange={set('level')} />
-        <ChipGroup label="מקצוע" options={asOptions(SUBJECTS)} value={filters.subject} onChange={set('subject')} />
+        <ChipGroup label="שלב" options={asOptions(levelList)} value={filters.level} onChange={set('level')} />
+        <ChipGroup label="מקצוע" options={asOptions(subjectList)} value={filters.subject} onChange={set('subject')} />
         <ChipGroup label="אופן הלימוד" options={MODES} value={filters.mode} onChange={set('mode')} />
         {today ? <ChipGroup label="פנוי בתאריך" options={dayOptions(today)} value={day} onChange={setDay} /> : null}
         <Field

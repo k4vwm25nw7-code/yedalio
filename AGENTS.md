@@ -5,7 +5,7 @@ This is an Expo/React Native mobile application. Prioritize mobile-first pattern
 Marketplace connecting Israeli students/parents with private tutors. Hebrew-first RTL, mobile-first web PWA served from GitHub Pages at `/mifgash/`. Since v2 each tutor has a calendar (weekly hours, days off, lesson types, booking rules) and students book open slots themselves.
 
 - **Stack:** Expo SDK 58 + expo-router, web target only (static export, `experiments.baseUrl: "/mifgash"`), `@supabase/supabase-js` against project `splafkvueovbfavyllfd`. Plain RN components + `StyleSheet`; no UI kit.
-- **Layout:** routes in `src/app/` (query params like `tutor?id=`, no dynamic segments); UI pieces in `src/components/`, styled only with the tokens in `theme.ts` (colors, gradient, space, radius, fonts/type with Heebo 400/500/700, shadow; the only file with hex colours, import-free so the contrast test can load it) and using `States.tsx` (`LoadingState`, `EmptyState`, `ErrorState`) for loading, empty and load-error UI; `src/lib/domain.ts` is the only home for regions/levels/subjects, the payment host allow-list and pure rules, including Israel-time helpers and `computeSlots` (keep it import-free so `node --test` and `test:rls` can load it); `src/lib/format.ts` formats Hebrew dates and times; `src/lib/api.ts` holds every Supabase query; SQL in `supabase/migrations/NNNN_name.sql`.
+- **Layout:** routes in `src/app/` (query params like `tutor?id=`, no dynamic segments); UI pieces in `src/components/`, styled only with the tokens in `theme.ts` (colors, gradient, space, radius, fonts/type with Heebo 400/500/700, shadow; the only file with hex colours, import-free so the contrast test can load it) and using `States.tsx` (`LoadingState`, `EmptyState`, `ErrorState`) for loading, empty and load-error UI; `src/lib/domain.ts` is the only home for regions/levels/subjects (academic plus music; `tutors_subjects_check` and `tutors_levels_check` restrict both columns to that vocabulary), the payment host allow-list and pure rules, including Israel-time helpers and `computeSlots` (keep it import-free so `node --test` and `test:rls` can load it); `src/lib/format.ts` formats Hebrew dates and times; `src/lib/api.ts` holds every Supabase query; SQL in `supabase/migrations/NNNN_name.sql`.
 - **Language:** code, comments and commits in English; all UI copy in Hebrew.
 - **Time:** every time is Asia/Jerusalem (`Intl`, no date library). Days are `YYYY-MM-DD` strings, times of day are minutes from local midnight. Weekly ranges are 06:00-24:00 on a 15-minute grid, so they never touch the 02:00 clock change. Wrap time ranges shown in Hebrew text in `formatTimeRange` (LTR isolate), or bidi swaps the two times.
 
@@ -37,11 +37,11 @@ npm test                 # unit tests (node --test, tests/unit/*.test.ts)
 npm run test:rls         # RLS tests against the LIVE project (needs key file + SUPABASE_ACCESS_TOKEN)
 npm run build:web        # expo export -p web, then dist/index.html -> dist/404.html
 npm run db:apply         # apply new supabase/migrations/*.sql via the Management API
-npm run seed             # idempotent: 9 approved demo tutors with lesson types and weekly hours (no email sent)
+npm run seed             # idempotent: 13 approved demo tutors (9 academic, 4 music) with lesson types and weekly hours (no email sent)
 npm run check-secrets    # secret scan of the git index; also the pre-push hook
 bash scripts/check-secrets.sh --self-test
 node scripts/make-admin.mjs <email>
-node scripts/screenshots.mjs --url http://localhost:3000/mifgash/   # 10 PNGs (3 v1 names + 5 v2-* + states-empty/-loading) to /workspace/apps/mifgash-screens/
+node scripts/screenshots.mjs --url http://localhost:3000/mifgash/   # 12 PNGs (3 v1 names + 5 v2-* + v3-tutor-edit + v4-browse-music + states-empty/-loading) to /workspace/apps/mifgash-screens/
 ```
 
 Run lint and typecheck before declaring any task done.
@@ -52,7 +52,9 @@ Run lint and typecheck before declaring any task done.
 - `anon`/`authenticated` get `revoke all` first, then only the columns they need. Never grant update on `profiles.role`, `tutors.status`, `tutors.is_demo` or `tutors.price_ils` (a trigger keeps it equal to the cheapest lesson type).
 - Roles and tutor status change only through `admin_set_role` / `admin_set_tutor_status` (security definer, `set search_path = ''`, checks `is_admin()`, execute revoked from `anon`).
 - Every `security definer` function sets `search_path = ''` and uses schema-qualified names.
-- Tutor payment link and contact live in `tutor_private`, readable only by the tutor, admins, and students with a **confirmed** booking with that tutor.
+- A tutor's contact (`tutors.phone`, `email`, `whatsapp`, all optional) is **public** on approved profiles, like the rest of the row. Phones are Israeli mobiles stored as `+9725XXXXXXXX` (`normalizeIsraeliPhone` in `domain.ts`); check constraints enforce the phone and email formats.
+- The tutor payment link lives in `tutor_private` (only `tutor_id`, `payment_url`), readable only by the tutor, admins, and students with a **confirmed** booking with that tutor. Approval needs that row.
+- Photos live in the public `avatars` bucket (300 KB, JPEG/PNG/WebP) at exactly `<uid>/avatar.jpg`: the owner with the `tutor` role may select/insert/update/delete only that object, admins may select and delete, anon has no policy (public URL only). `tutors.photo_url` must be that tutor's own public avatar URL plus `?v=<[0-9a-z]+>` (check constraint, project ref hardcoded); it is written only by `uploadAvatar`/`removeAvatar` in `api.ts`. Test cleanup removes each throwaway user's avatar before deleting the user.
 - Bookings are written **only via RPC**: `book_slot`, `set_booking_status`, `reschedule_booking` (security definer, execute revoked from `anon`). `authenticated` has no insert or update grant on `bookings`.
 - Status moves `pending -> confirmed | declined | cancelled` and `confirmed -> cancelled` (trigger `bookings_guard`). Only the booking's tutor or an admin confirms or declines; they can always cancel. The student cancels or reschedules only while `now() < starts_at - bookings.cancel_window_hours` (copied from the tutor by `bookings_guard` when the booking is created or rescheduled, so students see it even when the tutor is unlisted; the UI reads it from the booking, never from the joined tutor).
 - `bookings_no_overlap` (btree_gist exclusion on `tutor_id` and `blocked = [starts_at, ends_at + buffer)`, for pending and confirmed rows) makes double booking impossible. `create_booking` locks the tutor row (`for no key update`) before its free-slot check, so concurrent losers get `slot not available` (22023), never a deadlock; the constraint (`23P01`) is the backstop.

@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 import {
@@ -10,23 +11,36 @@ import {
   canStudentCancel,
   canTransition,
   computeSlots,
+  coverCrop,
+  DOMAINS,
+  formatIsraeliPhone,
   gridHours,
+  isAllowedImageType,
   jerusalemDay,
   jerusalemParts,
   LEVELS,
+  levelsOf,
+  MUSIC_LEVELS,
+  MUSIC_SUBJECTS,
   parseDay,
   parseTimeOfDay,
   REGIONS,
   SUBJECTS,
+  subjectLevelError,
+  subjectsOf,
+  normalizeEmail,
+  normalizeIsraeliPhone,
   normalizePaymentUrl,
   parseMaxPrice,
   pgArrayLiteral,
   slotCovered,
+  tutorDomains,
   tutorQueryFilters,
   tutorShareUrl,
   validateBooking,
   validateSettings,
   weekdayOf,
+  whatsappLink,
   zonedToUtc,
   type SlotInput,
 } from '../../src/lib/domain.ts';
@@ -36,6 +50,60 @@ describe('constants', () => {
     assert.equal(REGIONS.length, 8);
     assert.equal(LEVELS.length, 4);
     assert.equal(SUBJECTS.length, 15);
+  });
+  it('adds 10 instruments, 3 music levels and two domains', () => {
+    assert.deepEqual(MUSIC_SUBJECTS, [
+      'גיטרה',
+      'פסנתר',
+      'שירה',
+      'תופים',
+      'כינור',
+      'גיטרה בס',
+      'יוקולילי',
+      'סקסופון',
+      'חליל',
+      'תאוריה מוזיקלית',
+    ]);
+    assert.deepEqual(MUSIC_LEVELS, ['מתחילים', 'ממשיכים', 'מתקדמים']);
+    assert.deepEqual(DOMAINS, { academic: 'לימודים', music: 'מוזיקה' });
+    assert.equal(SUBJECTS.length, 15);
+    assert.equal(LEVELS.length, 4);
+  });
+});
+
+describe('domain vocabulary', () => {
+  it('lists each domain on its own', () => {
+    assert.deepEqual(subjectsOf('academic'), SUBJECTS);
+    assert.deepEqual(subjectsOf('music'), MUSIC_SUBJECTS);
+    assert.deepEqual(levelsOf('academic'), LEVELS);
+    assert.deepEqual(levelsOf('music'), MUSIC_LEVELS);
+  });
+  it('reports the domains a tutor actually teaches', () => {
+    assert.deepEqual(tutorDomains([]), []);
+    assert.deepEqual(tutorDomains(['מתמטיקה']), ['academic']);
+    assert.deepEqual(tutorDomains(['גיטרה']), ['music']);
+    assert.deepEqual(tutorDomains(['גיטרה', 'מתמטיקה']), ['academic', 'music']);
+    assert.deepEqual(tutorDomains(['לא קיים']), []);
+    assert.deepEqual(tutorDomains(['לא קיים', 'פסנתר']), ['music']);
+  });
+  it('accepts a consistent academic, music or mixed selection', () => {
+    assert.equal(subjectLevelError(['מתמטיקה'], ['בגרויות']), null);
+    assert.equal(subjectLevelError(['גיטרה', 'יוקולילי'], ['מתחילים']), null);
+    assert.equal(subjectLevelError(['מתמטיקה', 'פסנתר'], ['יסודי', 'מתקדמים']), null);
+  });
+  it('requires a subject, and only known subjects and levels', () => {
+    assert.equal(subjectLevelError([], []), 'יש לבחור לפחות מקצוע אחד');
+    assert.equal(subjectLevelError([], ['מתחילים']), 'יש לבחור לפחות מקצוע אחד');
+    assert.equal(subjectLevelError(['גיטרה', 'לא קיים'], ['מתחילים']), 'יש מקצוע שאינו ברשימה');
+    assert.equal(subjectLevelError(['פסנתר'], ['מתחילים', 'לא קיים']), 'יש שלב שאינו ברשימה');
+  });
+  it('requires a level for each taught domain and a subject for each chosen level', () => {
+    assert.equal(subjectLevelError(['מתמטיקה'], []), 'יש לבחור לפחות שלב אחד');
+    assert.equal(subjectLevelError(['גיטרה'], []), 'יש לבחור לפחות רמת נגינה אחת');
+    assert.equal(subjectLevelError(['גיטרה'], ['יסודי']), 'יש לבחור לפחות רמת נגינה אחת');
+    assert.equal(subjectLevelError(['מתמטיקה', 'פסנתר'], ['בגרויות']), 'יש לבחור לפחות רמת נגינה אחת');
+    assert.equal(subjectLevelError(['גיטרה'], ['מתחילים', 'בגרויות']), 'נבחר שלב בלי מקצוע');
+    assert.equal(subjectLevelError(['מתמטיקה'], ['בגרויות', 'מתקדמים']), 'נבחרה רמת נגינה בלי כלי נגינה');
   });
 });
 
@@ -75,6 +143,58 @@ describe('tutorQueryFilters', () => {
       tutorQueryFilters({ region: 'צפון', level: 'יסודי', subject: 'מתמטיקה', mode: 'online', maxPrice: 1 }).length,
       5,
     );
+  });
+  it('overlaps the domain subject list and combines with the other filters', () => {
+    assert.deepEqual(tutorQueryFilters({ domain: 'music' }), [
+      { column: 'subjects', operator: 'ov', value: pgArrayLiteral(MUSIC_SUBJECTS) },
+    ]);
+    assert.deepEqual(tutorQueryFilters({ domain: 'academic' }), [
+      { column: 'subjects', operator: 'ov', value: pgArrayLiteral(SUBJECTS) },
+    ]);
+    const combined = tutorQueryFilters({
+      domain: 'academic',
+      region: 'צפון',
+      level: 'יסודי',
+      subject: 'מתמטיקה',
+      mode: 'online',
+      maxPrice: 1,
+    });
+    assert.deepEqual(
+      combined.map((f) => [f.column, f.operator]),
+      [
+        ['subjects', 'ov'],
+        ['regions', 'cs'],
+        ['levels', 'cs'],
+        ['subjects', 'cs'],
+        ['online', 'eq'],
+        ['price_ils', 'lte'],
+      ],
+    );
+    assert.equal(combined[0].value, pgArrayLiteral(SUBJECTS));
+    assert.equal(combined[3].value, pgArrayLiteral(['מתמטיקה']));
+  });
+});
+
+describe('subject vocabulary migration', () => {
+  const sql = readFileSync(
+    new URL('../../supabase/migrations/0009_subject_level_vocabulary.sql', import.meta.url),
+    'utf8',
+  );
+
+  function literals(constraint: string): string[] {
+    const at = sql.indexOf(`constraint ${constraint}`);
+    assert.ok(at >= 0, constraint);
+    const arrayAt = sql.indexOf('array[', at);
+    const end = sql.indexOf(']', arrayAt);
+    assert.ok(arrayAt > at && end > arrayAt, constraint);
+    return [...sql.slice(arrayAt, end).matchAll(/'([^']*)'/g)].map((match) => match[1]);
+  }
+
+  it('checks the same subjects and levels as domain.ts, and leaves RLS alone', () => {
+    assert.deepEqual(literals('tutors_subjects_check'), [...SUBJECTS, ...MUSIC_SUBJECTS]);
+    assert.deepEqual(literals('tutors_levels_check'), [...LEVELS, ...MUSIC_LEVELS]);
+    assert.equal(/not valid/i.test(sql), false);
+    assert.equal(/create policy|grant |enable row level security/i.test(sql), false);
   });
 });
 
@@ -372,5 +492,57 @@ describe('tutorShareUrl', () => {
       tutorShareUrl('https://k4vwm25nw7-code.github.io', '/mifgash', 'abc-123'),
       'https://k4vwm25nw7-code.github.io/mifgash/tutor?id=abc-123',
     );
+  });
+});
+
+describe('normalizeIsraeliPhone', () => {
+  it('accepts the local form with spaces and dashes, +9725 and 9725', () => {
+    for (const input of ['0501234567', '050-1234567', '050 123 4567', ' 05-0123-4567 ', '+972501234567', '+972 50-123-4567', '972501234567']) {
+      assert.deepEqual(normalizeIsraeliPhone(input), { phone: '+972501234567' }, input);
+    }
+    assert.deepEqual(normalizeIsraeliPhone('058-9876543'), { phone: '+972589876543' });
+  });
+
+  it('rejects landlines, wrong lengths, letters and foreign numbers', () => {
+    for (const input of ['', '03-1234567', '02-6543210', '+97231234567', '050123456', '05012345678', '050-12a4567', '+15551234567', '+9720501234567', '0501234567x']) {
+      assert.ok('error' in normalizeIsraeliPhone(input), input);
+    }
+  });
+});
+
+describe('formatIsraeliPhone and whatsappLink', () => {
+  it('formats a stored number for display and for wa.me', () => {
+    assert.equal(formatIsraeliPhone('+972501234567'), '050-1234567');
+    assert.equal(whatsappLink('+972501234567'), 'https://wa.me/972501234567');
+  });
+});
+
+describe('normalizeEmail', () => {
+  it('trims valid addresses', () => {
+    assert.deepEqual(normalizeEmail('  tutor@example.com '), { email: 'tutor@example.com' });
+    assert.deepEqual(normalizeEmail('a.b+c@sub.example.co.il'), { email: 'a.b+c@sub.example.co.il' });
+  });
+
+  it('rejects malformed and over-long addresses', () => {
+    for (const input of ['', 'tutor', 'tutor@', '@example.com', 'tutor@example', 'tu tor@example.com', 'a@b@c.com']) {
+      assert.ok('error' in normalizeEmail(input), input);
+    }
+    assert.ok('error' in normalizeEmail(`${'a'.repeat(243)}@example.com`));
+    assert.ok('email' in normalizeEmail(`${'a'.repeat(242)}@example.com`));
+  });
+});
+
+describe('isAllowedImageType', () => {
+  it('allows JPEG, PNG and WebP only', () => {
+    for (const t of ['image/jpeg', 'image/png', 'image/webp']) assert.ok(isAllowedImageType(t), t);
+    for (const t of ['image/gif', 'image/svg+xml', 'image/heic', '', 'text/html']) assert.ok(!isAllowedImageType(t), t);
+  });
+});
+
+describe('coverCrop', () => {
+  it('takes the centred square', () => {
+    assert.deepEqual(coverCrop(1600, 900), { sx: 350, sy: 0, size: 900 });
+    assert.deepEqual(coverCrop(900, 1601), { sx: 0, sy: 350, size: 900 });
+    assert.deepEqual(coverCrop(512, 512), { sx: 0, sy: 0, size: 512 });
   });
 });

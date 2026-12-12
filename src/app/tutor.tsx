@@ -20,6 +20,7 @@ import { Avatar } from '@/components/Avatar';
 import { Badge } from '@/components/Badge';
 import { BottomSheet } from '@/components/BottomSheet';
 import { Chip } from '@/components/Chip';
+import { ContactBlock } from '@/components/ContactBlock';
 import {
   clearExpandOrigin,
   flightAvatar,
@@ -494,7 +495,7 @@ function TutorProfile({ id }: { id?: string }) {
                 collapsable={false}
                 style={styles.heroAvatarSlot}>
                 <Animated.View style={[styles.heroFlightAvatar, avatarFlight]}>
-                  <Avatar tutor={heroTutor} size={HERO_AVATAR} />
+                  <Avatar name={heroTutor.display_name} uri={heroTutor.photo_url} seed={heroTutor.id} size={HERO_AVATAR} />
                 </Animated.View>
               </View>
               <Animated.View style={heroTitleStyle}>
@@ -536,6 +537,7 @@ function TutorProfile({ id }: { id?: string }) {
                 </View>
               ) : null}
               <ProfileDetails tutor={data.tutor} />
+              <ContactBlock contact={data.tutor} />
               <CopyLink tutorId={data.tutor.id} />
               {data.tutor.status !== 'approved' ? (
                 <Text style={ui.muted}>הפרופיל ממתין לאישור מנהל ואינו מוצג לציבור.</Text>
@@ -608,7 +610,7 @@ function TutorProfile({ id }: { id?: string }) {
               />
               <Text style={ui.muted}>
                 {data.tutor.auto_confirm ? 'השיעור נקבע מיד עם ההזמנה.' : 'המורה מאשר/ת כל הזמנה.'} ביטול עד{' '}
-                {data.tutor.cancel_window_hours} שעות לפני השיעור. פרטי התשלום ויצירת הקשר יוצגו לאחר אישור השיעור.
+                {data.tutor.cancel_window_hours} שעות לפני השיעור. פרטי התשלום יוצגו לאחר אישור השיעור.
               </Text>
             </>
           )}
