@@ -121,8 +121,9 @@ async function demoSnapshot() {
 // tutor4 pending with valid private data so only the admin check can stop it.
 let adm, studentA, studentB, studentC, studentR, tutor1, tutor2, tutor3, tutor4;
 // Calendar tutors: A (manual, buffer 15, day off), B (auto-confirm, 72h notice),
-// P (pending), S (approved, later demoted to student), O (one slot per day).
-let tutorA, tutorB, tutorP, tutorS, tutorO;
+// P (pending), S (approved, later demoted to student), O (one slot per day),
+// DST (fixed calendar with no days off or bookings, for the fixed-date parity test).
+let tutorA, tutorB, tutorP, tutorS, tutorO, tutorDST;
 let demoBefore;
 
 before(async () => {
@@ -148,16 +149,23 @@ before(async () => {
       rules: everyDay(['08:00', '20:00']),
       settings: { auto_confirm: true, min_notice_hours: 72 },
     }),
-    makeApprovedTutor({ rules: everyDay(['08:00', '20:00']) }),
+    makeApprovedTutor({
+      rules: everyDay(['08:00', '20:00']),
+      timeOff: [{ first_day: addDays(today, 25), last_day: addDays(today, 25) }],
+    }),
     makeApprovedTutor({
       rules: everyDay(['10:00', '11:00']),
       settings: { min_notice_hours: 0 },
       timeOff: [{ first_day: E_DAY_OFF, last_day: E_DAY_OFF }],
     }),
+    makeApprovedTutor({
+      rules: everyDay(['08:00', '12:00'], ['14:00', '20:00']),
+      settings: { buffer_min: 15, horizon_days: 30, min_notice_hours: 12 },
+    }),
   ]);
   const failed = settled.find((r) => r.status === 'rejected');
   if (failed) throw failed.reason;
-  [tutorA, tutorB, tutorS, tutorO] = settled.map((r) => r.value);
+  [tutorA, tutorB, tutorS, tutorO, tutorDST] = settled.map((r) => r.value);
 
   // Pending tutor with a calendar.
   tutorP = await makeUser('tutor');
@@ -233,6 +241,37 @@ describe('schema', () => {
     const del = await tutorA.client.from('lesson_types').delete().eq('tutor_id', tutorA.id).eq('minutes', 30);
     assert.ifError(del.error);
     const { data: after } = await anon.from('tutors').select('price_ils').eq('id', tutorA.id).single();
+    assert.equal(after.price_ils, 120);
+  });
+
+  it('lesson types accept the v1 price range (above ₪100,000)', async () => {
+    const ins = await tutorA.client
+      .from('lesson_types')
+      .insert({ tutor_id: tutorA.id, name: 'יקר', minutes: 45, price_ils: 150000 })
+      .select('id')
+      .single();
+    assert.ifError(ins.error);
+    assert.ifError((await tutorA.client.from('lesson_types').delete().eq('id', ins.data.id)).error);
+    assert.equal((await tutorA.client.from('lesson_types').insert({ tutor_id: tutorA.id, name: 'x', minutes: 45, price_ils: 0 })).error?.code, '23514');
+  });
+
+  it('concurrent lesson type writes leave price_ils at the true minimum', async () => {
+    const prices = [95, 90, 85, 80, 75, 70];
+    const results = await Promise.all(
+      prices.map((price_ils) =>
+        tutorO.client.from('lesson_types').insert({ tutor_id: tutorO.id, name: 'מקביל', minutes: 30, price_ils }),
+      ),
+    );
+    for (const r of results) assert.ifError(r.error);
+    const { data } = await admin.from('tutors').select('price_ils').eq('id', tutorO.id).single();
+    assert.equal(data.price_ils, 70);
+    const del = await Promise.all(
+      prices.map((price_ils) =>
+        tutorO.client.from('lesson_types').delete().eq('tutor_id', tutorO.id).eq('price_ils', price_ils),
+      ),
+    );
+    for (const r of del) assert.ifError(r.error);
+    const { data: after } = await admin.from('tutors').select('price_ils').eq('id', tutorO.id).single();
     assert.equal(after.price_ils, 120);
   });
 });
@@ -402,7 +441,7 @@ describe('bookings: direct writes', () => {
   });
 });
 
-let slotWinner, pendingId, adminDeclineId, blockerId;
+let pendingId, adminDeclineId, blockerId;
 
 describe('concurrency', () => {
   it('4e: 10 parallel book_slot calls for one slot give exactly one booking', async () => {
@@ -421,7 +460,6 @@ describe('concurrency', () => {
       .eq('starts_at', slot)
       .in('status', ['pending', 'confirmed']);
     assert.equal(data.length, 1, 'exactly one row');
-    slotWinner = ok[0].data.booking_id;
   });
 
   it('4e: an overlapping slot and a slot inside the buffer are rejected; the next free one is not', async () => {
@@ -459,6 +497,34 @@ describe('book_slot', () => {
     assertNotBooked(await book(tutorS, tutorS.lessonTypes[0].id, at(D, '09:00')), 'own tutor profile');
     const { count } = await admin.from('bookings').select('id', { count: 'exact', head: true }).eq('tutor_id', tutorS.id);
     assert.equal(count, 0);
+  });
+
+  it('4c: a tutor demoted to student cannot change its calendar or booking settings', async () => {
+    const snapshot = () =>
+      admin.from('tutors').select('*, lesson_types(*), availability_rules(*), time_off(*)').eq('id', tutorS.id).single();
+    const before = await snapshot();
+    assert.equal(before.data.time_off.length, 1, 'fixture has a day off to update and delete');
+    const inserts = {
+      lesson_types: { tutor_id: tutorS.id, name: 'x', minutes: 30, price_ils: 1 },
+      availability_rules: { tutor_id: tutorS.id, weekday: 6, start_min: 1320, end_min: 1380 },
+      time_off: { tutor_id: tutorS.id, first_day: addDays(today, 20), last_day: addDays(today, 20) },
+    };
+    const updates = {
+      lesson_types: { price_ils: 1 },
+      availability_rules: { end_min: 1440 },
+      time_off: { last_day: addDays(today, 40) },
+    };
+    for (const [table, row] of Object.entries(inserts)) {
+      const { error } = await tutorS.client.from(table).insert(row);
+      assert.equal(error?.code, '42501', `${table} insert`);
+      const upd = await tutorS.client.from(table).update(updates[table]).eq('tutor_id', tutorS.id).select('id');
+      assert.deepEqual(upd.data ?? [], [], `${table} update`);
+      const del = await tutorS.client.from(table).delete().eq('tutor_id', tutorS.id).select('id');
+      assert.deepEqual(del.data ?? [], [], `${table} delete`);
+    }
+    const settings = await tutorS.client.from('tutors').update({ buffer_min: 30, auto_confirm: true }).eq('id', tutorS.id).select('id');
+    assert.deepEqual(settings.data ?? [], [], 'settings update');
+    assert.deepEqual((await snapshot()).data, before.data);
   });
 
   it('4g: manual confirm gives pending, auto_confirm gives confirmed', async () => {
@@ -571,6 +637,40 @@ describe('cancel/reschedule', () => {
     assert.equal((await setStatus(studentC, data.id, 'cancelled')).error?.code, 'P0002');
     assert.ok((await reschedule(tutor3, data.id, at(D, '18:30'))).error);
     assert.equal(await bookingStatus(data.id), 'pending');
+  });
+
+  it('4h: rescheduling to the same start is rejected and keeps a confirmed booking confirmed', async () => {
+    const { data } = await admin
+      .from('bookings')
+      .select('id')
+      .eq('tutor_id', tutorA.id)
+      .eq('starts_at', at(D, '15:45'))
+      .eq('status', 'pending')
+      .single();
+    assert.ifError((await setStatus(tutorA, data.id, 'confirmed')).error);
+    for (const user of [studentA, tutorA]) {
+      const same = await reschedule(user, data.id, at(D, '15:45'));
+      assert.equal(same.error?.code, '22023');
+      assert.match(same.error.message, /already at this time/);
+    }
+    assert.equal(await bookingStatus(data.id), 'confirmed');
+    const { count } = await admin
+      .from('bookings')
+      .select('id', { count: 'exact', head: true })
+      .eq('tutor_id', tutorA.id)
+      .eq('starts_at', at(D, '15:45'));
+    assert.equal(count, 1, 'no new booking row');
+  });
+
+  it('a lesson type used by an upcoming booking cannot be deleted; it can be edited in place', async () => {
+    const lt = tutorA.lessonTypes[0].id;
+    const del = await tutorA.client.from('lesson_types').delete().eq('id', lt);
+    assert.equal(del.error?.code, '23503');
+    const upd = await tutorA.client.from('lesson_types').update({ name: 'שיעור פרטי' }).eq('id', lt).select('name');
+    assert.ifError(upd.error);
+    assert.deepEqual(upd.data, [{ name: 'שיעור פרטי' }]);
+    const { count } = await admin.from('bookings').select('id', { count: 'exact', head: true }).eq('lesson_type_id', lt);
+    assert.ok(count > 0, 'bookings keep their lesson type');
   });
 });
 
@@ -706,13 +806,13 @@ describe('parity', () => {
       ['2027-03-26', '2027-03-24T00:00:00Z'],
       ['2027-10-31', '2027-10-29T00:00:00Z'],
     ]) {
-      const server = await serverSlots(tutorA, day, new Date(now));
-      assert.deepEqual(await clientSlots(tutorA, day, new Date(now)), server, day);
+      const server = await serverSlots(tutorDST, day, new Date(now));
+      assert.deepEqual(await clientSlots(tutorDST, day, new Date(now)), server, day);
       assert.equal(server.length, 34, day); // 60-minute lessons: 08:00-11:00 (13) + 14:00-19:00 (21)
     }
-    const march = await serverSlots(tutorA, '2027-03-26', new Date('2027-03-24T00:00:00Z'));
+    const march = await serverSlots(tutorDST, '2027-03-26', new Date('2027-03-24T00:00:00Z'));
     assert.equal(march[0], '2027-03-26T05:00:00.000Z'); // 08:00 IDT
-    const march25 = await serverSlots(tutorA, '2027-03-25', new Date('2027-03-24T00:00:00Z'));
+    const march25 = await serverSlots(tutorDST, '2027-03-25', new Date('2027-03-24T00:00:00Z'));
     assert.equal(march25[0], '2027-03-25T06:00:00.000Z'); // 08:00 IST
   });
 });

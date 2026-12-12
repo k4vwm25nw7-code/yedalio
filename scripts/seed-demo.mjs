@@ -1,8 +1,9 @@
 // Seeds 9 approved DEMO tutors (is_demo=true, name ends with " (דמו)") with
 // realistic calendars: Sun-Thu afternoon/evening hours with a break, Friday
 // mornings for some, and 2-3 lesson types (45/60/90 minutes). Idempotent:
-// re-running updates the same users and replaces only demo tutors' lesson
-// types and weekly hours. Sends no email.
+// re-running updates the same users, updates demo lesson types in place (one
+// per length, so their ids and the bookings that reference them survive) and
+// replaces demo weekly hours. Sends no email.
 import { adminClient, ensureUser } from './lib/supabase-admin.mjs';
 
 // hours: Sun-Thu ranges as [start, end] in "HH:MM"; friday: optional Friday range.
@@ -43,6 +44,26 @@ function lessonTypesFor(tutorId, price, { lessons }) {
     minutes,
     price_ils: Math.round((price * LESSON_PRICE_FACTOR[minutes]) / 5) * 5,
   }));
+}
+
+// Matches existing rows by length: updates them, inserts missing lengths and
+// deletes lengths no longer offered (refused while an upcoming booking uses one).
+async function syncLessonTypes(tutorId, rows) {
+  const { data: existing, error } = await admin.from('lesson_types').select('id, minutes').eq('tutor_id', tutorId);
+  if (error) throw error;
+  const byMinutes = new Map(existing.map((t) => [t.minutes, t.id]));
+  for (const row of rows) {
+    const id = byMinutes.get(row.minutes);
+    const { error: writeError } = id
+      ? await admin.from('lesson_types').update({ name: row.name, price_ils: row.price_ils }).eq('id', id)
+      : await admin.from('lesson_types').insert(row);
+    if (writeError) throw writeError;
+    byMinutes.delete(row.minutes);
+  }
+  for (const id of byMinutes.values()) {
+    const { error: deleteError } = await admin.from('lesson_types').delete().eq('id', id);
+    if (deleteError) throw deleteError;
+  }
 }
 
 async function replaceRows(table, tutorId, rows) {
@@ -95,7 +116,7 @@ for (const [i, t] of DEMO.entries()) {
   );
   if (privError) throw privError;
   // Lesson types first: their trigger sets tutors.price_ils to the cheapest one.
-  await replaceRows('lesson_types', user.id, lessonTypesFor(user.id, t.price, t.calendar));
+  await syncLessonTypes(user.id, lessonTypesFor(user.id, t.price, t.calendar));
   await replaceRows('availability_rules', user.id, rulesFor(user.id, t.calendar));
 }
 
