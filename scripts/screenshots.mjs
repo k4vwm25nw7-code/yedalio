@@ -195,18 +195,33 @@ async function waitForText(cdp, texts, timeoutMs = 20000) {
   throw new Error(`Timed out on ${route} waiting for: ${missing.join(', ')}`);
 }
 
+// Heebo swaps in after first paint and reflows the text, so wait for every
+// weight before tapping (a tap point measured earlier can miss) or capturing.
+// Short synchronous polls, like waitForText, so no evaluation spans a reload.
+async function waitForFonts(cdp, timeoutMs = 20000) {
+  const check = `['400', '500', '700'].every((w) => [...document.fonts].some((f) =>
+    f.family.replace(/"/g, '') === 'Heebo' && String(f.weight) === w && f.status === 'loaded'))`;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await cdp.eval(check)) return;
+    await sleep(250, undefined, { signal });
+  }
+  throw new Error('Timed out waiting for the Heebo font');
+}
+
 async function navigate(cdp, path) {
   const { errorText } = await cdp.send('Page.navigate', { url: new URL(path, BASE).href });
   if (errorText) throw new Error('Chrome could not navigate to the screenshot page');
 }
 
 // Taps the center of the innermost element whose text starts with `text`
-// (a real pointer event, like a finger).
+// (a real pointer event, like a finger), scrolled into view first.
 async function tap(cdp, text) {
   const point = await cdp.eval(`(() => {
     const all = [...document.querySelectorAll('body *')].filter((el) => el.textContent.trim().startsWith(${JSON.stringify(text)}));
     const el = all.find((e) => ![...e.children].some((c) => all.includes(c)));
     if (!el) return null;
+    el.scrollIntoView({ block: 'center' });
     const r = el.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   })()`);
@@ -256,6 +271,7 @@ async function shoot(cdp, name, { path, session, waitFor, before, waitAfter = []
   if (!injected) throw new Error('Page left the trusted origin; session not injected');
   await navigate(cdp, path);
   await waitForText(cdp, waitFor);
+  await waitForFonts(cdp);
   if (before) {
     await before();
     await waitForText(cdp, waitAfter);
