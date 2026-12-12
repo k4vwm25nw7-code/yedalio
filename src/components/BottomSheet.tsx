@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
   Extrapolation,
   interpolate,
+  runOnUI,
+  useAnimatedReaction,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -21,14 +24,73 @@ type Props = {
   onClose: () => void;
   title: string;
   children: ReactNode;
-  // Pinned under the scrolling content, e.g. the primary action.
   footer?: ReactNode;
 };
 
-// A modal sheet that rises from the bottom. Closes by dragging the top bar
-// down, tapping the backdrop, the close button, Escape (web) or back (Android).
+function sheetAnimateOpen(reduce: boolean, offset: SharedValue<number>, fade: SharedValue<number>) {
+  'worklet';
+  if (reduce) {
+    offset.value = 0;
+    fade.value = withTiming(1, crossfade);
+  } else {
+    offset.value = withSpring(0, sheet);
+  }
+}
+
+function sheetAnimateClose(
+  reduce: boolean,
+  offset: SharedValue<number>,
+  dragOffset: SharedValue<number>,
+  fade: SharedValue<number>,
+  height: SharedValue<number>,
+  onClosed: () => void,
+) {
+  'worklet';
+  offset.value = offset.value + dragOffset.value;
+  dragOffset.value = 0;
+  const done = (finished?: boolean) => {
+    'worklet';
+    if (finished) scheduleOnRN(onClosed);
+  };
+  if (reduce) fade.value = withTiming(0, crossfade, done);
+  else offset.value = withSpring(height.value, { ...sheet, overshootClamping: true }, done);
+}
+
+function sheetSetHeight(height: SharedValue<number>, h: number) {
+  'worklet';
+  height.value = h;
+}
+
+function makeSheetPanHandlers(
+  dragOffset: SharedValue<number>,
+  sheetOffset: SharedValue<number>,
+  sheetHeight: SharedValue<number>,
+  dragStart: SharedValue<number>,
+  onClose: () => void,
+) {
+  return {
+    onBegin: () => {
+      'worklet';
+      dragStart.value = dragOffset.value;
+    },
+    onUpdate: (e: { translationY: number }) => {
+      'worklet';
+      const next = dragStart.value + e.translationY;
+      dragOffset.value = next < 0 ? next / 5 : next;
+    },
+    onDeactivate: (e: { velocityY: number }) => {
+      'worklet';
+      const travel = sheetOffset.value + dragOffset.value;
+      if (travel > sheetHeight.value * SHEET_DISMISS_RATIO || e.velocityY > SHEET_DISMISS_VELOCITY) {
+        scheduleOnRN(onClose);
+      } else {
+        dragOffset.value = withSpring(0, sheet);
+      }
+    },
+  };
+}
+
 export function BottomSheet({ open, ...rest }: Props) {
-  // Stays mounted after `open` turns false until the exit animation ends.
   const [mounted, setMounted] = useState(open);
   if (open && !mounted) setMounted(true);
   return mounted ? <Sheet open={open} onClosed={() => setMounted(false)} {...rest} /> : null;
@@ -38,61 +100,61 @@ function Sheet({ open, onClose, onClosed, title, children, footer }: Props & { o
   const reduce = useReducedMotion();
   const { height: windowHeight } = useWindowDimensions();
   const { bottom } = useSafeAreaInsets();
-  const height = useSharedValue(windowHeight);
-  // Distance the sheet is pushed down; 0 is fully open.
-  const offset = useSharedValue(windowHeight);
+  const sheetHeight = useSharedValue(windowHeight);
+  const sheetOffset = useSharedValue(windowHeight);
+  const dragOffset = useSharedValue(0);
   const dragStart = useSharedValue(0);
-  // Opacity of the whole sheet; only animates with reduce motion (crossfade).
   const fade = useSharedValue(reduce ? 0 : 1);
   const closeRef = useRef<ComponentRef<typeof View>>(null);
+  const onClosedRef = useRef(onClosed);
+  const finishUnmount = useCallback(() => {
+    onClosedRef.current();
+  }, []);
+  const isOpen = useSharedValue(open);
+  const reduceMotion = useSharedValue(reduce);
 
   useEffect(() => {
-    if (open) {
-      if (reduce) {
-        offset.value = 0;
-        fade.value = withTiming(1, crossfade);
-      } else {
-        offset.value = withSpring(0, sheet);
-      }
-      // Move keyboard/screen-reader focus into the sheet.
-      closeRef.current?.focus();
-      return;
-    }
-    const done = (finished?: boolean) => {
-      'worklet';
-      if (finished) scheduleOnRN(onClosed);
-    };
-    if (reduce) fade.value = withTiming(0, crossfade, done);
-    else offset.value = withSpring(height.value, { ...sheet, overshootClamping: true }, done);
-  }, [open, reduce, offset, fade, height, onClosed]);
+    onClosedRef.current = onClosed;
+    isOpen.value = open;
+    reduceMotion.value = reduce;
+    if (open) closeRef.current?.focus();
+  }, [open, reduce, onClosed, isOpen, reduceMotion]);
 
-  const pan = usePanGesture({
-    onBegin: () => {
-      'worklet';
-      dragStart.value = offset.value;
-    },
-    onUpdate: (e) => {
-      'worklet';
-      const next = dragStart.value + e.translationY;
-      // Resist dragging above the open position.
-      offset.value = next < 0 ? next / 5 : next;
-    },
-    onDeactivate: (e) => {
-      'worklet';
-      if (offset.value > height.value * SHEET_DISMISS_RATIO || e.velocityY > SHEET_DISMISS_VELOCITY) {
-        scheduleOnRN(onClose);
+  useEffect(() => {
+    if (!open || Platform.OS !== 'web') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  useAnimatedReaction(
+    () => isOpen.value,
+    (current, previous) => {
+      if (current === previous) return;
+      if (current) {
+        sheetAnimateOpen(reduceMotion.value, sheetOffset, fade);
       } else {
-        offset.value = withSpring(0, sheet);
+        sheetAnimateClose(reduceMotion.value, sheetOffset, dragOffset, fade, sheetHeight, finishUnmount);
       }
     },
-  });
+  );
+
+  const panHandlers = useMemo(
+    () => makeSheetPanHandlers(dragOffset, sheetOffset, sheetHeight, dragStart, onClose),
+    [dragOffset, sheetOffset, sheetHeight, dragStart, onClose],
+  );
+  const pan = usePanGesture(panHandlers);
 
   const sheetStyle = useAnimatedStyle(() => ({
     opacity: fade.value,
-    transform: [{ translateY: offset.value }],
+    transform: [{ translateY: sheetOffset.value + dragOffset.value }],
   }));
   const backdropStyle = useAnimatedStyle(() => ({
-    opacity: fade.value * interpolate(offset.value, [0, height.value], [1, 0], Extrapolation.CLAMP),
+    opacity:
+      fade.value *
+      interpolate(sheetOffset.value + dragOffset.value, [0, sheetHeight.value], [1, 0], Extrapolation.CLAMP),
   }));
 
   return (
@@ -107,7 +169,7 @@ function Sheet({ open, onClose, onClosed, title, children, footer }: Props & { o
           aria-label={title}
           accessibilityViewIsModal
           onLayout={(e) => {
-            height.value = e.nativeEvent.layout.height;
+            runOnUI(sheetSetHeight)(sheetHeight, e.nativeEvent.layout.height);
           }}
           style={[styles.sheet, { maxHeight: windowHeight * 0.9, paddingBottom: bottom }, sheetStyle]}>
           <GestureDetector gesture={pan}>
@@ -128,7 +190,11 @@ function Sheet({ open, onClose, onClosed, title, children, footer }: Props & { o
               </View>
             </View>
           </GestureDetector>
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.content} bounces={false}>
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={styles.content}
+            bounces={false}
+            showsVerticalScrollIndicator={false}>
             {children}
           </ScrollView>
           {footer ? <View style={styles.footer}>{footer}</View> : null}
@@ -169,7 +235,7 @@ const styles = StyleSheet.create({
   },
   closePressed: { backgroundColor: colors.border },
   closeGlyph: { fontFamily: fonts.family, fontSize: 16, lineHeight: 20, color: colors.text },
-  scroll: { flexShrink: 1 },
+  scroll: { flexShrink: 1, ...(Platform.OS === 'web' ? { scrollbarWidth: 'none' as const } : null) },
   content: { paddingHorizontal: space.lg, paddingBottom: space.lg, gap: space.lg },
   footer: {
     paddingHorizontal: space.lg,

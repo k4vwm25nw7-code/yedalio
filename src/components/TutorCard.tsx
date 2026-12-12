@@ -10,7 +10,7 @@ import { Badge } from './Badge';
 import { rectOf, setExpandOrigin } from './expand';
 import { PressableScale } from './PressableScale';
 import { Skeleton, useShimmer } from './Skeleton';
-import { colors, fonts, radius, shadow, space, type } from './theme';
+import { colors, radius, shadow, space, type } from './theme';
 import { useEnter } from './useEnter';
 
 export function modeLabel(t: Pick<Tutor, 'online' | 'in_person'>): string {
