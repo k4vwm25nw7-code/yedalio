@@ -5,10 +5,10 @@ import { colors, fonts, radius, type } from './theme';
 type Tone = 'brand' | 'neutral' | 'onBrand';
 
 // A small non-interactive fact: a subject, a region, "אונליין".
-export function Badge({ label, tone = 'neutral' }: { label: string; tone?: Tone }) {
+export function Badge({ label, tone = 'neutral', clip = true }: { label: string; tone?: Tone; clip?: boolean }) {
   return (
-    <View style={[styles.badge, styles[tone]]}>
-      <Text style={[styles.label, labelTone[tone]]} numberOfLines={1}>
+    <View style={[styles.badge, styles[tone], !clip && styles.noClip]}>
+      <Text style={[styles.label, labelTone[tone]]} numberOfLines={clip ? 1 : undefined}>
         {label}
       </Text>
     </View>
@@ -23,6 +23,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     flexShrink: 1,
   },
+  noClip: { flexShrink: 0 },
   brand: { backgroundColor: colors.primaryTint },
   neutral: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   onBrand: { backgroundColor: colors.onBrandFill, borderWidth: 1, borderColor: colors.onBrandBorder },

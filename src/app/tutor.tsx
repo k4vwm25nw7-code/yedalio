@@ -19,7 +19,6 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { Avatar } from '@/components/Avatar';
 import { Badge } from '@/components/Badge';
 import { BottomSheet } from '@/components/BottomSheet';
-import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { clearExpandOrigin, flightBetween, peekExpandOrigin, rectOf } from '@/components/expand';
 import { Glass } from '@/components/Glass';
@@ -29,6 +28,7 @@ import {
   crossfade,
   expand,
   PARALLAX,
+  quick,
 } from '@/components/motion';
 import { NavMenu } from '@/components/NavMenu';
 import { PressableScale } from '@/components/PressableScale';
@@ -41,10 +41,10 @@ import { getCalendar, getTutor, listReviews, type Calendar, type Review } from '
 import { useAuth } from '@/lib/auth';
 import { tutorShareUrl, type Tutor } from '@/lib/domain';
 
-const HERO_HEIGHT = 300;
+const HERO_HEIGHT = 272;
 const HERO_AVATAR = 104;
 const BAR_HEIGHT = 56;
-const CTA_EXTRA = 76;
+const CTA_BAR = 56 + space.md * 2;
 const webScrollHide = { scrollbarWidth: 'none' };
 
 function animateExpandIn(progress: SharedValue<number>, reduce: boolean) {
@@ -61,12 +61,56 @@ function animateExpandOut(progress: SharedValue<number>, reduce: boolean, onDone
   progress.value = reduce ? withTiming(0, crossfade, done) : withSpring(0, expand, done);
 }
 
-function SectionChips({ items, tone }: { items: string[]; tone?: 'brand' }) {
-  if (items.length === 0) return null;
+function heroSubjectLabels(subjects: string[]): string[] {
+  if (subjects.length <= 3) return subjects;
+  return [...subjects.slice(0, 3), `+${subjects.length - 3}`];
+}
+
+function HeroSubjects({ subjects }: { subjects: string[] }) {
+  const labels = heroSubjectLabels(subjects);
+  if (labels.length === 0) return null;
   return (
-    <View style={styles.chipRow}>
-      {items.map((label) => (
-        <Badge key={label} label={label} tone={tone} />
+    <View style={styles.heroChipRow}>
+      {labels.map((label) => (
+        <Badge key={label} label={label} tone="onBrand" clip={false} />
+      ))}
+    </View>
+  );
+}
+
+function DetailRow({ label, value }: { label: string; value: string }) {
+  if (!value) return null;
+  return (
+    <View style={styles.detailRow}>
+      <Text style={styles.detailValue}>{value}</Text>
+      <Text style={styles.detailLabel}>{label}</Text>
+    </View>
+  );
+}
+
+function ProfileDetails({ tutor }: { tutor: Tutor }) {
+  const mode = modeLabel(tutor);
+  const levels = tutor.levels.join(' · ');
+  const regions =
+    tutor.regions.length === 0
+      ? ''
+      : tutor.regions.length === 1
+        ? tutor.regions[0]
+        : `${tutor.regions[0]} · +${tutor.regions.length - 1}`;
+  const rows = [
+    { label: 'רמות', value: levels },
+    { label: 'אזורים', value: regions },
+    { label: 'אופן לימוד', value: mode },
+  ].filter((r) => r.value);
+  if (rows.length === 0) return null;
+  return (
+    <View style={styles.detailsCard}>
+      <Text style={styles.sectionHeading}>פרטים</Text>
+      {rows.map((row, i) => (
+        <View key={row.label}>
+          {i > 0 ? <View style={styles.hairline} /> : null}
+          <DetailRow label={row.label} value={row.value} />
+        </View>
       ))}
     </View>
   );
@@ -100,7 +144,9 @@ function CopyLink({ tutorId }: { tutorId: string }) {
   }
   return (
     <View style={styles.copy}>
-      <Button title="העתקת קישור לעמוד" variant="secondary" onPress={copy} />
+      <PressableScale accessibilityRole="button" onPress={copy} style={styles.copyButton}>
+        <Text style={styles.copyLabel}>העתקת קישור לעמוד</Text>
+      </PressableScale>
       {copied === true ? <Text style={ui.success}>הקישור הועתק</Text> : null}
       {copied === false ? <Text style={ui.error}>ההעתקה נכשלה</Text> : null}
     </View>
@@ -128,6 +174,8 @@ function TutorProfile({ id }: { id?: string }) {
   const avatarRef = useRef<ComponentRef<typeof View>>(null);
   const nameRef = useRef<ComponentRef<typeof Text>>(null);
   const heroLaidOut = useRef(false);
+  const layoutPending = useRef({ avatar: false, name: false });
+  const flightReady = useSharedValue(hasExpand ? 0 : 1);
 
   const { top, bottom } = useSafeAreaInsets();
   const scrollY = useSharedValue(0);
@@ -156,8 +204,14 @@ function TutorProfile({ id }: { id?: string }) {
     router.back();
   }, []);
 
+  function onHeroPieceLayout(part: 'avatar' | 'name') {
+    layoutPending.current[part] = true;
+    tryExpand();
+  }
+
   function tryExpand() {
     if (!expandOrigin || heroLaidOut.current) return;
+    if (!layoutPending.current.avatar || !layoutPending.current.name) return;
     const avatarRect = rectOf(avatarRef.current);
     const nameRect = rectOf(nameRef.current);
     if (!avatarRect || !nameRect) return;
@@ -170,14 +224,24 @@ function TutorProfile({ id }: { id?: string }) {
     nameAvDx.value = nm.dx;
     nameAvDy.value = nm.dy;
     nameScale.value = nm.scale;
+    flightReady.value = reduce ? 1 : withTiming(1, quick);
     runOnUI(animateExpandIn)(expandProgress, reduce);
   }
 
   const stageStyle = useAnimatedStyle(() => {
     const y = scrollY.value;
-    if (reduce) return { transform: [{ translateY: 0 }] };
-    return { transform: [{ translateY: y > 0 ? y * PARALLAX : y / 2 }] };
+    const backdropOpacity = reduce
+      ? expandProgress.value
+      : interpolate(expandProgress.value, [0, 1], [0, 1], Extrapolation.CLAMP);
+    if (reduce) return { opacity: backdropOpacity };
+    return {
+      opacity: backdropOpacity,
+      transform: [{ translateY: y > 0 ? y * PARALLAX : y / 2 }],
+    };
   });
+  const heroMountStyle = useAnimatedStyle(() => ({
+    opacity: flightReady.value,
+  }));
   const heroTitleStyle = useAnimatedStyle(() => {
     const y = Math.max(scrollY.value, 0);
     const opacity = interpolate(y, [0, COLLAPSE_DISTANCE * 0.85], [1, 0], Extrapolation.CLAMP);
@@ -262,16 +326,18 @@ function TutorProfile({ id }: { id?: string }) {
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
         style={Platform.OS === 'web' ? (webScrollHide as object) : undefined}
-        contentContainerStyle={{ paddingBottom: bottom + CTA_EXTRA + space.xl }}>
+        contentContainerStyle={{ paddingBottom: bottom + CTA_BAR + space.xxl }}>
         <View style={[styles.hero, { height: HERO_HEIGHT + top }]}>
           <Animated.View style={[styles.stage, stageStyle]} />
-          <Animated.View style={[styles.heroInner, { paddingTop: top + BAR_HEIGHT + space.md }, heroTitleStyle]}>
+          <Animated.View
+            style={[
+              styles.heroInner,
+              { paddingTop: top + BAR_HEIGHT + space.md, paddingBottom: radius.xl + space.md },
+              heroTitleStyle,
+              heroMountStyle,
+            ]}>
             <Animated.View style={avatarFlight}>
-              <View
-                ref={avatarRef}
-                onLayout={() => {
-                  tryExpand();
-                }}>
+              <View ref={avatarRef} onLayout={() => onHeroPieceLayout('avatar')}>
                 <Avatar tutor={tutor} size={HERO_AVATAR} />
               </View>
             </Animated.View>
@@ -279,22 +345,21 @@ function TutorProfile({ id }: { id?: string }) {
               ref={nameRef}
               role="heading"
               style={[styles.heroName, nameFlight]}
-              onLayout={() => {
-                tryExpand();
-              }}>
+              onLayout={() => onHeroPieceLayout('name')}>
               {tutor.display_name}
             </Animated.Text>
-            <View style={styles.chipWrap}>
-              <SectionChips items={tutor.subjects} tone="brand" />
-              <SectionChips items={tutor.levels} />
-              <SectionChips items={tutor.regions} />
-              <Badge label={modeLabel(tutor)} tone="brand" />
-            </View>
+            <HeroSubjects subjects={tutor.subjects} />
           </Animated.View>
         </View>
 
         <Animated.View style={[styles.body, bodyFade]}>
-          {tutor.bio ? <Text style={ui.text}>{tutor.bio}</Text> : null}
+          {tutor.bio ? (
+            <View style={styles.about}>
+              <Text style={styles.sectionHeading}>אודות</Text>
+              <Text style={styles.bioText}>{tutor.bio}</Text>
+            </View>
+          ) : null}
+          <ProfileDetails tutor={tutor} />
           <CopyLink tutorId={tutor.id} />
           {tutor.status !== 'approved' ? (
             <Text style={ui.muted}>הפרופיל ממתין לאישור מנהל ואינו מוצג לציבור.</Text>
@@ -376,12 +441,44 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   hero: { overflow: 'hidden', backgroundColor: colors.brandDeep },
   stage: { ...StyleSheet.absoluteFill, backgroundColor: colors.brandDeep, backgroundImage: heroGradient },
-  heroInner: { alignItems: 'center', paddingHorizontal: space.lg, gap: space.md, transformOrigin: 'center top' },
+  heroInner: { alignItems: 'center', paddingHorizontal: space.lg, gap: space.sm, transformOrigin: 'center top' },
   heroName: { ...type.title, color: colors.onPrimary, textAlign: 'center' },
-  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: space.sm },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, justifyContent: 'center' },
-  body: { ...ui.screen, marginTop: -radius.xl, paddingTop: space.xl, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, backgroundColor: colors.background, gap: space.lg },
-  copy: { gap: 4, alignItems: 'flex-start' },
+  heroChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'nowrap',
+    justifyContent: 'center',
+    gap: space.sm,
+    maxWidth: '100%',
+    marginTop: space.xs,
+  },
+  body: {
+    ...ui.screen,
+    marginTop: -radius.xl,
+    paddingTop: space.xl,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
+    backgroundColor: colors.background,
+    gap: space.xl,
+    minHeight: 480,
+  },
+  about: { gap: space.sm },
+  sectionHeading: { ...type.label, color: colors.muted },
+  bioText: { ...type.body, color: colors.text },
+  detailsCard: { ...ui.card, gap: 0, paddingVertical: space.md },
+  hairline: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginHorizontal: space.lg },
+  detailRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: space.md,
+    paddingVertical: space.md,
+    paddingHorizontal: space.lg,
+  },
+  detailLabel: { ...type.caption, color: colors.muted, flexShrink: 0 },
+  detailValue: { ...type.small, color: colors.text, flex: 1, textAlign: 'left' },
+  copy: { gap: space.xs, alignItems: 'flex-start' },
+  copyButton: { paddingVertical: space.xs },
+  copyLabel: { ...type.small, color: colors.primary, fontWeight: fonts.medium },
   topBar: { position: 'absolute', top: 0, left: 0, right: 0 },
   barRow: {
     flex: 1,

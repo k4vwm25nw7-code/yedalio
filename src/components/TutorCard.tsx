@@ -14,7 +14,7 @@ import { colors, radius, shadow, space, type } from './theme';
 import { useEnter } from './useEnter';
 
 export function modeLabel(t: Pick<Tutor, 'online' | 'in_person'>): string {
-  if (t.online && t.in_person) return 'אונליין ופרונטלי';
+  if (t.online && t.in_person) return 'היברידי';
   return t.online ? 'אונליין' : 'פרונטלי';
 }
 
@@ -55,8 +55,8 @@ export function TutorCard({ tutor, index = 0 }: { tutor: Tutor; index?: number }
               {tutor.subjects.join(' · ')}
             </Text>
             <View style={styles.badges}>
-              <Badge label={modeLabel(tutor)} tone="brand" />
-              {regions ? <Badge label={regions} /> : null}
+              <Badge label={modeLabel(tutor)} tone="brand" clip={false} />
+              {regions ? <Badge label={regions} clip={false} /> : null}
             </View>
           </View>
           {tutor.price_ils !== null ? (
@@ -106,7 +106,7 @@ const styles = StyleSheet.create({
   body: { flex: 1, gap: 3, alignItems: 'flex-start' },
   name: { ...type.heading, color: colors.text },
   subjects: { ...type.small, color: colors.muted, alignSelf: 'stretch' },
-  badges: { flexDirection: 'row', gap: 6, marginTop: space.xs, alignSelf: 'stretch' },
+  badges: { flexDirection: 'row', flexWrap: 'nowrap', gap: 6, marginTop: space.xs, alignSelf: 'flex-start', maxWidth: '100%' },
   priceCol: { alignItems: 'center', minWidth: 64 },
   priceCaption: { ...type.caption, color: colors.muted },
   price: { ...type.price, color: colors.text },
