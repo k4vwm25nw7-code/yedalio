@@ -1,49 +1,65 @@
-# Mifgash (מפגש) rebrand + premium UI (plan)
+# Tutor photo + public contact (plan)
 
 ## 1. Goal / non-goals
-**Goal:** Rebrand Yedalio as Mifgash (מפגש): logo-derived icons, PWA manifest and splash; Heebo font; design tokens; polished components; shared loading/empty/error states. Base path changes to `/mifgash/`.
-**Non-goals:** no changes to `src/lib/*`, auth, SQL or migrations, RLS tests, routes, query params, fetch conditions or Hebrew copy (the brand name is the only copy change). No skeletons, animations, dark mode, native builds or expo-linear-gradient. `~/.config/supabase-yedalio` and the `$yedalio_migration$` tag stay as they are.
+**Goal:** Tutors can upload one profile photo and add email, phone and WhatsApp. All are optional and **public** on approved profiles, including to signed-out visitors. One source of truth: `tutors.photo_url` holds the uploaded avatar, and `tutors.phone/email/whatsapp` replace `tutor_private.phone/email`. `tutor_private` keeps only `payment_url`, still visible only to students with a confirmed booking.
+**Non-goals:** no music category, no chat, no cropping UI, no multiple photos, no landline numbers, no new dependency, no native builds.
 
 ## 2. Acceptance criteria
-1. `rg -n "#[0-9A-Fa-f]{6}" src/app src/components` matches only `src/components/theme.ts`.
-2. `rg -n "ידעליו|Yedalio" src public app.json` prints nothing. `rg -n "yedalio" src public app.json package.json scripts/screenshots.mjs tests/unit` matches only the config-dir lines.
-3. `npm test` passes, including the new `tests/unit/theme.test.ts`: WCAG contrast is at least 4.5 for text/muted/primary/success/warning/danger/info on white and on surface, and for white on primary, brandDeep and every semantic color.
-4. After `npm run build:web`, `dist/manifest.webmanifest` has name `מפגש – מורים פרטיים`, short_name `מפגש`, start_url/scope `/mifgash/`, theme_color `#1E1A6B`, and icons 192, 512 and maskable 512, all present in `dist/`. `dist/index.html` has `<title>מפגש – מורים פרטיים</title>`, theme-color `#1E1A6B`, `/mifgash/` manifest and apple-touch-icon links, and an `@font-face` for Heebo with `font-display: swap`.
-5. `python3 -I -c` with PIL reports these sizes: icon 1024, favicon 48, 192, 512, maskable 512, apple-touch 180, Android fg/bg/mono 1024 (fg and mono transparent), splash-icon, logo 256.
-6. `npx tsc --noEmit`, `npx expo lint`, `npm test`, `npm run test:rls`, `npm run build:web`, `npm run check-secrets` and `--self-test` all pass. `git diff --stat main -- src/lib supabase tests/rls` is empty.
-7. Screenshots (10 PNGs at 390x844: the 8 named screens plus the state shots `states-empty` and `states-loading`; in `/workspace/apps/mifgash-screens/after`) show the gradient header with the logo and "מפגש", Heebo text, brand chips/slots, status pills and the new loading/empty states. Same copy and layout order as before.
+1. Migration `0007_tutor_photo_contact.sql` runs in one transaction. db-apply already wraps each file in `begin … commit`, and `postgres` can write `storage.buckets` and create policies on `storage.objects`. A second `db:apply` applies nothing.
+2. `tutors` gets 3 nullable columns. `phone` and `whatsapp` must match `^\+9725[0-9]{8}$` (Israeli mobile only). `email` must be at most 254 chars and match `^[^\s@]+@[^\s@]+\.[^\s@]+$`. They are added to the anon/authenticated select grant and the authenticated insert/update grants. Existing policies already limit the public to approved tutors and writes to the owner with `is_tutor()`. `status`, `is_demo` and `price_ils` stay ungranted.
+3. Backfill without data loss: the migration copies `tutor_private` phone/email into `tutors` using SQL normalisation that mirrors `normalizeIsraeliPhone`. Before it drops anything, it runs `raise exception` if any non-null old value fails to normalise or fails the new checks. Any bad value aborts the whole migration, so nothing has been dropped yet. Only after that does it drop the `phone or email` check, the columns and their grants, then re-grant `tutor_private (tutor_id, payment_url)`. `whatsapp` is not backfilled because nobody confirmed those numbers.
+4. `photo_url` replaces the `^https://` check with `photo_url ~ ('^https://splafkvueovbfavyllfd\.supabase\.co/storage/v1/object/public/avatars/' || id || '/avatar\.jpg\?v=[0-9a-z]+$')`. Any row that breaks this is set to null first. The pre-check query in §5 shows how many rows that is (expected 0, since the demo seed uses null).
+5. The 0002 approval guard still works. It needs a `tutor_private` row, and `payment_url` is still `not null`. Contact details are no longer needed for approval. Update its error text in the same migration.
+6. Bucket `avatars`: public, `file_size_limit 307200`, `allowed_mime_types {image/jpeg,image/png,image/webp}`, created with insert … on conflict update. Policies on `storage.objects` with `bucket_id='avatars'`:
+   - Owner select, insert, update and delete only where `name = auth.uid()::text || '/avatar.jpg'` and `public.is_tutor()`. The select policy is needed because `upsert` needs select + insert + update.
+   - Admin delete with `is_admin()`.
+   - Nothing for anon. Public reads use the public URL.
+7. Photo pipeline is web-only. The SDK 58 image-picker docs say `quality` and editing are native-only on web, so it can't resize there and adds nothing; we use `<input type=file accept=jpeg,png,webp>` created in the click handler. The type is checked, the image is decoded with `createImageBitmap`, cover-cropped to a **512×512 square**, and encoded with canvas `toBlob('image/jpeg')` at quality 0.85, stepping down to 0.5 until the file is under 300 KB.
+   - It is always uploaded to `<uid>/avatar.jpg` with `upsert` and `cacheControl 3600`. One fixed name means no orphans.
+   - `photo_url = publicUrl + '?v=' + Date.now().toString(36)` busts caches.
+   - Remove: set `photo_url = null` first, then delete the object.
+8. `domain.ts` (still import-free) adds `normalizeIsraeliPhone`, `formatIsraeliPhone`, `normalizeEmail`, `whatsappLink`, `isAllowedImageType` and `coverCrop`. The phone normaliser accepts `05X-XXXXXXX`, spaces and dashes, `+9725…` and `9725…`, returns `+9725XXXXXXXX`, and otherwise returns `{error}` in Hebrew. `whatsappLink` returns `https://wa.me/9725XXXXXXXX`. `coverCrop` returns `{sx,sy,size}`.
+9. Edit form (`become-tutor.tsx`; the dashboard only links to it):
+   - Photo: preview with initial fallback, plus "החלפת תמונה" and "הסרה" buttons.
+   - "פרטי קשר (מוצגים לכולם)": phone, email, and the checkbox "זה גם מספר הוואטסאפ שלי". It starts checked when `whatsapp === phone`, which includes both being null, so a new form defaults to ON. When unchecked, a WhatsApp field appears.
+   - Each field shows its own validation message.
+   - "פרטים פרטיים": payment only. The free-text URL field is removed.
+10. A shared `Avatar` component (expo-image with an `onError` fallback to the initial) is used in TutorCard (56) and tutor.tsx (120).
+11. `tutor.tsx` gets a contact block with `tel:` (formatted LTR), `mailto:` and the "שלחו הודעה בוואטסאפ" button. Only fields that exist are shown, and the block is hidden when there are none. Its copy changes to "פרטי התשלום יוצגו לאחר אישור השיעור".
+12. `my-bookings` shows the joined `tutors(phone,email,whatsapp)` plus the private payment link. `TutorPrivate`, `getTutorPrivate`, `listTutorPrivate` and `saveTutor` in api.ts drop phone/email.
+13. Seed: 2 demo tutors get a committed abstract avatar from `scripts/assets/demo-avatar-{1,2}.jpg` (geometric shapes, 512px, under 50 KB, made once from an SVG). The `v` is a hash of the file, so reruns don't change rows. All 9 get phone `+97250000000n` and email `demo-tutor-n@example.com`, and the same 2 get WhatsApp. Screenshot fixtures get the new columns, and the CDP fetch handler serves the avatar file for `/storage/v1/object/public/avatars/*`.
+14. AGENTS.md (DB rules, avatars bucket, photo_url constraint, contact is public) and README are updated.
 
 ## 3. Files
-- **Assets** (generated once with Pillow from `/workspace/apps/yedalio-work/brand/mifgash-logo-book-1024.jpg`, see risks): `assets/images/{icon.png 1024, favicon.png 48, logo.png 256, splash-icon.png 1024 (transparent mark), android-icon-foreground.png (mark only, inside the 66% safe zone), android-icon-background.png (indigo→violet gradient), android-icon-monochrome.png (white mark)}`; `public/{icon-192.png, icon-512.png, icon-maskable-512.png, apple-touch-icon.png 180}`. Delete `assets/expo.icon`. The source (a white open book with an amber 4-point sparkle, no letters) has rounded corners with black pixels outside them, so it is never used full-bleed. The mark is cut out instead: the source gradient is fitted as a plane per channel, and alpha is unmixed against it near the mark (green channel for the white book, red for the sparkle, whose colour is spread over its rim so edges get no dark halo). Every icon with a background (icon, favicon, logo, 192, 512, maskable, apple-touch) composites the mark onto our own full-bleed square diagonal gradient `#1E1A6B` (top-left) → `#6D28D9` (bottom-right). `logo.png` keeps transparent rounded corners. The mark is centred; its farthest point is 37% of the side from the centre (inside the 40% maskable safe circle), and 43% on the tiny favicon and logo so they stay legible at 48 and 32 px.
-- `app.json`: name Mifgash, slug/scheme mifgash, `ios.icon` → `./assets/images/icon.png`, adaptiveIcon backgroundColor `#1E1A6B`, web.themeColor `#1E1A6B`, `expo-splash-screen` plugin `{image: splash-icon.png, backgroundColor: "#1E1A6B", imageWidth: 200}` (check the keys in the v58 docs), `baseUrl: "/mifgash"`.
-- `package.json` (+lock): name `mifgash`, and add `@expo-google-fonts/heebo` via `npx expo install`. **Why the dependency:** it ships the licensed (OFL) Heebo TTFs as Metro assets. The alternative is checking in TTFs by hand, which needs no package but adds a license file. Import only the 400/500/700 subpaths, so only those files are bundled.
-- `public/manifest.webmanifest`: names, `/mifgash/`, theme `#1E1A6B`, background `#1E1A6B` (a branded launch screen, matching the native splash), and the new maskable icon.
-- `src/components/theme.ts`: becomes import-free (only `import type`), so node can load it in tests. Exports `colors` (brandDeep #1E1A6B, primary #6D28D9, primaryTint #EDE9FE, accent #F5A43A (fills only, never text), text #1A1730, muted #5B5876, border #E4E2EE, surface #F7F6FB, background #FFF, onPrimary #FFF, success #15803D/#DCFCE7, warning #B45309/#FEF3C7, danger #B91C1C/#FEE2E2, info #1D4ED8/#DBEAFE), `gradient` (CSS `linear-gradient(135deg, #1E1A6B, #6D28D9)`), `space`, `radius`, `fonts`/`type` (stack `Heebo, system-ui, sans-serif`, weights 400/500/700 only), `shadow` (CSS `boxShadow` strings). `ui` becomes a plain object, `satisfies Record<string, ViewStyle | TextStyle>`.
-- `src/app/_layout.tsx`: `useFonts([{fontFamily:'Heebo', fontDefinitions:[400,500,700 with display: SWAP]}])`. The return value is ignored, so nothing waits for the font and the system font shows until it loads (static render uses `useStaticFonts`). Title becomes `מפגש`.
-- `src/app/+html.tsx`: title, apple-mobile-web-app-title `מפגש`, theme-color from `colors.brandDeep`.
-- Components: `AppHeader` gets a gradient bar (`backgroundImage: gradient` on top of a `backgroundColor: brandDeep` fallback; RN 0.88 types it as a string and react-native-web passes it through), a 32px `logo.png` and the "מפגש" wordmark, with white nav links. `Button` gains a `ghost` variant and pressed/disabled/busy styles. `Chip`: selected uses primary. `Field`: focus ring via `onFocus`/`onBlur` state, calling the caller's handlers too. `TutorCard`: initial on primaryTint, price in primary 700, shadow. `BookingCard`: status pill using the semantic colour on its tint (`STATUS_COLOR` keeps its shape). Plus `SlotPicker`, `WeekCalendar`, `ReviewList`, `SignInPrompt` (Button-styled link). All of them use tokens only.
-- New `src/components/States.tsx`: `LoadingState` (brand ActivityIndicator), `EmptyState({title, hint?})` (logo mark at low opacity plus text), `ErrorState({message, onRetry?})` (retry is a secondary Button labelled `נסו שוב`).
-- Screens: swap the existing spinner/empty/error JSX for the State components, keeping the conditions and copy: `index`, `tutor`, `book`, `my-bookings`, `dashboard`, `admin`, `availability`, `become-tutor` (also the `#FFF8C5`/`#DAFBE1` pills → tint tokens), `login` (font/tokens only). Retry is wired only where a fetch function already exists outside an effect: `my-bookings` (`setError(null); reload()`) and `admin` (`setError(null); fetchAdminData().then(apply, …)`). Every `fontWeight: '600'` becomes 500 or 700.
-- `scripts/screenshots.mjs`: default URL `/mifgash/`, out `/workspace/apps/mifgash-screens`, readiness marker `מפגש`, temp prefix `mifgash-chrome-`.
-- `tests/unit/domain.test.ts`: only the `'/yedalio'` literals → `'/mifgash'`. New `tests/unit/theme.test.ts`.
-- `README.md`, `AGENTS.md` (project section, path, screenshots line): rename to Mifgash/`/mifgash/` and mention theme tokens and States. Config-dir references stay.
+**New:** `supabase/migrations/0007_tutor_photo_contact.sql`, `src/components/Avatar.tsx`, `src/components/ContactBlock.tsx` (tutor.tsx and my-bookings), `src/lib/avatar.ts` (file picker, canvas, upload/remove through api.ts), `scripts/assets/demo-avatar-{1,2}.jpg`.
+**Changed:** `src/lib/domain.ts` (Tutor type + helpers), `src/lib/api.ts`, `src/app/become-tutor.tsx`, `tutor.tsx`, `my-bookings.tsx`, `src/components/TutorCard.tsx`, `tests/helpers.mjs` (`TUTOR_PRIVATE` is payment only; `cleanup()` removes `avatars/<id>/avatar.jpg` for every created user before `deleteUser`), `tests/rls/rls.test.mjs`, `tests/unit/domain.test.ts`, `scripts/seed-demo.mjs`, `scripts/screenshots.mjs`, `AGENTS.md`, `README.md`.
 
 ## 4. Tests
-- New `tests/unit/theme.test.ts`: computes WCAG relative luminance inside the test and checks the pairs from criterion 3. No app helper is added.
-- `domain.test.ts`: path literal only. `test:rls` is unchanged.
+- **Unit:** phone normalisation (each accepted form; rejects landlines, 9 or 11 digits, letters, `+1…`), `formatIsraeliPhone`, `whatsappLink`, `normalizeEmail` (good and bad), `isAllowedImageType`, `coverCrop` (landscape, portrait, square).
+- **RLS, contact:** anon reads phone/email/whatsapp of an approved tutor but not a pending one. The owner can update its own contact and photo_url; another user's update changes nothing. A demoted tutor can't. Bad phone, email, whatsapp and a foreign or third-party photo_url are rejected with 23514. `tutor_private` has no phone/email (select fails); 4i works with payment_url only.
+- **RLS, storage:**
+  - The owner uploads `<own>/avatar.jpg`, and a public GET returns 200 with `image/jpeg`.
+  - The owner cannot upload `<other>/avatar.jpg` or `<own>/x.jpg`.
+  - Anon and students cannot upload, update or delete.
+  - Over 300 KB and `image/gif` are rejected.
+  - An admin can delete.
+  - `after()` checks with `list` that no test objects are left.
 
-## 5. Verify
+## 5. Verification
 ```bash
+# pre-check (read-only, before applying): bad photo_url rows, phones/emails that won't normalise
 npx tsc --noEmit && npx expo lint && npm test
+npm run db:apply && npm run db:apply   # second: "Nothing to apply"
+npm run seed && npm run seed           # second run: same rows
 npm run test:rls
-npm run build:web && node -e "console.log(require('./dist/manifest.webmanifest'))" && rg -o "font-display:\s*swap|<title>[^<]*" dist/index.html
-rg -n "#[0-9A-Fa-f]{6}" src/app src/components; rg -n "ידעליו|Yedalio" src public app.json
+npm run build:web
 npm run check-secrets && bash scripts/check-secrets.sh --self-test
-mkdir -p /tmp/site && rm -rf /tmp/site/mifgash && cp -r dist /tmp/site/mifgash && (npx serve /tmp/site -l 3000 &)
-node scripts/screenshots.mjs --url http://localhost:3000/mifgash/ --out /workspace/apps/mifgash-screens/after
+npx serve dist -l 3000 & node scripts/screenshots.mjs --url http://localhost:3000/mifgash/
 ```
 
 ## 6. Risks / open questions
-- **ImageMagick is not on the box** (`convert`/`magick` are missing); Pillow 13 is. The icons are generated with a one-off `python3 -I` script kept in `/workspace/apps/mifgash-work/` (not committed). The output is the same as with ImageMagick.
-- **Supabase auth redirect allow-list** has only `…/yedalio/`. Magic links from `…/mifgash/` will fail until the coordinator adds `https://k4vwm25nw7-code.github.io/mifgash/**`. GitHub Pages does not redirect the old path after the rename.
-- Need to confirm that static `useFonts` emits `font-display: swap` (criterion 4). If it doesn't, add a `<style>` @font-face in `+html.tsx` that points at the bundled TTFs.
+1. **Privacy (needs Gilad's yes before db:apply):** the backfill makes phone numbers and emails public that tutors entered under "יוצגו רק לתלמיד/ה שבקשתו/ה אושרה". Alternative: backfill only `is_demo` rows and drop real tutors' old values after emailing them, which loses data. Or keep them private until the tutor re-saves, which means a second source of truth for a while.
+2. Students lose a tutor's contact when the tutor is no longer approved, because the `tutors` join comes back null. Before, a confirmed booking still revealed it. The payment link stays visible.
+3. Mobile-only phones: landline tutors can't list a phone. Chosen so phone and WhatsApp share one format.
+4. The project ref is hardcoded in the photo_url check. A staging project would need a new migration.
+5. Replacing a photo leaves the old `?v` URL cached on the CDN for up to an hour. That's harmless because the new URL is different.

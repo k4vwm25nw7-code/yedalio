@@ -7,6 +7,7 @@ import {
   type LessonType,
   type TimeOff,
   type Tutor,
+  type TutorContact,
   type TutorFilters,
   type TutorSettings,
   type TutorStatus,
@@ -15,13 +16,12 @@ import { getSupabase } from './supabase';
 
 export type Role = 'student' | 'tutor' | 'admin';
 
-export type TutorInput = Omit<Tutor, 'id' | 'status' | 'is_demo' | 'price_ils' | keyof TutorSettings>;
+// photo_url is written only by uploadAvatar and removeAvatar.
+export type TutorInput = Omit<Tutor, 'id' | 'status' | 'is_demo' | 'price_ils' | 'photo_url' | keyof TutorSettings>;
 
 export type TutorPrivate = {
   tutor_id: string;
   payment_url: string;
-  phone: string | null;
-  email: string | null;
 };
 
 export type Booking = {
@@ -37,7 +37,7 @@ export type Booking = {
   // The tutor's cancel window when the booking was made; readable even when
   // the tutor is unlisted and `tutors` is null.
   cancel_window_hours: number;
-  tutors: { display_name: string } | null;
+  tutors: ({ display_name: string } & TutorContact) | null;
   lesson_types: { name: string } | null;
 };
 
@@ -47,10 +47,10 @@ export type BookingResult = { booking_id: string; booking_status: BookingStatus 
 
 const TUTOR_COLUMNS =
   'id, display_name, photo_url, bio, subjects, levels, regions, online, in_person, price_ils, status, is_demo, ' +
-  'buffer_min, horizon_days, min_notice_hours, cancel_window_hours, auto_confirm';
+  'phone, email, whatsapp, buffer_min, horizon_days, min_notice_hours, cancel_window_hours, auto_confirm';
 const BOOKING_COLUMNS =
   'id, student_id, tutor_id, lesson_type_id, starts_at, ends_at, note, status, created_at, cancel_window_hours, ' +
-  'tutors(display_name), lesson_types(name)';
+  'tutors(display_name, phone, email, whatsapp), lesson_types(name)';
 
 function check<T>({ data, error }: { data: T | null; error: { message: string } | null }): T {
   if (error) throw new Error(error.message);
@@ -83,7 +83,7 @@ export async function getTutorPrivate(tutorId: string): Promise<TutorPrivate | n
   return check(
     await getSupabase()
       .from('tutor_private')
-      .select('tutor_id, payment_url, phone, email')
+      .select('tutor_id, payment_url')
       .eq('tutor_id', tutorId)
       .maybeSingle<TutorPrivate>(),
   );
@@ -94,7 +94,7 @@ export async function listTutorPrivate(tutorIds: string[]): Promise<TutorPrivate
   return check(
     await getSupabase()
       .from('tutor_private')
-      .select('tutor_id, payment_url, phone, email')
+      .select('tutor_id, payment_url')
       .in('tutor_id', tutorIds)
       .returns<TutorPrivate[]>(),
   );
@@ -119,6 +119,26 @@ export async function saveTutor(
       ? await db.from('tutor_private').update(priv).eq('tutor_id', userId)
       : await db.from('tutor_private').insert({ tutor_id: userId, ...priv }),
   );
+}
+
+// One fixed object per tutor, so replacing a photo leaves no orphans; the ?v=
+// suffix makes the new photo a new URL for every cache.
+const AVATARS = 'avatars';
+const avatarPath = (userId: string) => `${userId}/avatar.jpg`;
+
+// Uploads the JPEG and points the tutor's photo_url at it; returns the URL.
+export async function uploadAvatar(userId: string, jpeg: Blob): Promise<string> {
+  const bucket = getSupabase().storage.from(AVATARS);
+  check(await bucket.upload(avatarPath(userId), jpeg, { contentType: 'image/jpeg', upsert: true, cacheControl: '3600' }));
+  const url = `${bucket.getPublicUrl(avatarPath(userId)).data.publicUrl}?v=${Date.now().toString(36)}`;
+  check(await getSupabase().from('tutors').update({ photo_url: url }).eq('id', userId));
+  return url;
+}
+
+// Clears photo_url first, so a failed delete never leaves a broken link.
+export async function removeAvatar(userId: string): Promise<void> {
+  check(await getSupabase().from('tutors').update({ photo_url: null }).eq('id', userId));
+  check(await getSupabase().storage.from(AVATARS).remove([avatarPath(userId)]));
 }
 
 const PAGE_SIZE = 1000;

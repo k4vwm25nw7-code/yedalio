@@ -57,7 +57,15 @@ export type Tutor = {
   price_ils: number | null;
   status: TutorStatus;
   is_demo: boolean;
-} & TutorSettings;
+} & TutorContact &
+  TutorSettings;
+
+// Public contact details, all optional. Phones are stored as +9725XXXXXXXX.
+export type TutorContact = {
+  phone: string | null;
+  email: string | null;
+  whatsapp: string | null;
+};
 
 export type TutorFilters = {
   region?: string;
@@ -115,6 +123,51 @@ export function normalizePaymentUrl(input: string): { url: string } | { error: s
     !parsed.password &&
     PAYMENT_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
   return allowed ? { url: parsed.href } : { error: 'יש להזין קישור PayBox או Bit' };
+}
+
+// Contact and photo ---------------------------------------------------------
+
+export const EMAIL_MAX = 254;
+export const AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export const AVATAR_SIZE = 512;
+export const AVATAR_MAX_BYTES = 300 * 1024;
+
+// Israeli mobile numbers only: 05X-XXXXXXX with optional spaces and dashes,
+// or +9725… / 9725…. Mirrored in SQL by the 0007 backfill.
+export function normalizeIsraeliPhone(input: string): { phone: string } | { error: string } {
+  const digits = input.replace(/[\s-]/g, '');
+  const match = /^0(5\d{8})$/.exec(digits) ?? /^\+?972(5\d{8})$/.exec(digits);
+  if (!match) return { error: 'יש להזין מספר נייד ישראלי, למשל 050-1234567' };
+  return { phone: `+972${match[1]}` };
+}
+
+// "+972501234567" -> "050-1234567"
+export function formatIsraeliPhone(phone: string): string {
+  const local = `0${phone.slice(4)}`;
+  return `${local.slice(0, 3)}-${local.slice(3)}`;
+}
+
+// "+972501234567" -> "https://wa.me/972501234567"
+export function whatsappLink(phone: string): string {
+  return `https://wa.me/${phone.slice(1)}`;
+}
+
+export function normalizeEmail(input: string): { email: string } | { error: string } {
+  const email = input.trim();
+  if (email.length > EMAIL_MAX || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { error: 'כתובת המייל אינה תקינה' };
+  }
+  return { email };
+}
+
+export function isAllowedImageType(mime: string): boolean {
+  return (AVATAR_TYPES as readonly string[]).includes(mime);
+}
+
+// The centred square of a width x height image, for a cover crop.
+export function coverCrop(width: number, height: number): { sx: number; sy: number; size: number } {
+  const size = Math.min(width, height);
+  return { sx: Math.floor((width - size) / 2), sy: Math.floor((height - size) / 2), size };
 }
 
 const TRANSITIONS: Record<BookingStatus, readonly BookingStatus[]> = {

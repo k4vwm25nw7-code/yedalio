@@ -10,7 +10,10 @@ import {
   canStudentCancel,
   canTransition,
   computeSlots,
+  coverCrop,
+  formatIsraeliPhone,
   gridHours,
+  isAllowedImageType,
   jerusalemDay,
   jerusalemParts,
   LEVELS,
@@ -18,6 +21,8 @@ import {
   parseTimeOfDay,
   REGIONS,
   SUBJECTS,
+  normalizeEmail,
+  normalizeIsraeliPhone,
   normalizePaymentUrl,
   parseMaxPrice,
   pgArrayLiteral,
@@ -27,6 +32,7 @@ import {
   validateBooking,
   validateSettings,
   weekdayOf,
+  whatsappLink,
   zonedToUtc,
   type SlotInput,
 } from '../../src/lib/domain.ts';
@@ -372,5 +378,57 @@ describe('tutorShareUrl', () => {
       tutorShareUrl('https://k4vwm25nw7-code.github.io', '/mifgash', 'abc-123'),
       'https://k4vwm25nw7-code.github.io/mifgash/tutor?id=abc-123',
     );
+  });
+});
+
+describe('normalizeIsraeliPhone', () => {
+  it('accepts the local form with spaces and dashes, +9725 and 9725', () => {
+    for (const input of ['0501234567', '050-1234567', '050 123 4567', ' 05-0123-4567 ', '+972501234567', '+972 50-123-4567', '972501234567']) {
+      assert.deepEqual(normalizeIsraeliPhone(input), { phone: '+972501234567' }, input);
+    }
+    assert.deepEqual(normalizeIsraeliPhone('058-9876543'), { phone: '+972589876543' });
+  });
+
+  it('rejects landlines, wrong lengths, letters and foreign numbers', () => {
+    for (const input of ['', '03-1234567', '02-6543210', '+97231234567', '050123456', '05012345678', '050-12a4567', '+15551234567', '+9720501234567', '0501234567x']) {
+      assert.ok('error' in normalizeIsraeliPhone(input), input);
+    }
+  });
+});
+
+describe('formatIsraeliPhone and whatsappLink', () => {
+  it('formats a stored number for display and for wa.me', () => {
+    assert.equal(formatIsraeliPhone('+972501234567'), '050-1234567');
+    assert.equal(whatsappLink('+972501234567'), 'https://wa.me/972501234567');
+  });
+});
+
+describe('normalizeEmail', () => {
+  it('trims valid addresses', () => {
+    assert.deepEqual(normalizeEmail('  tutor@example.com '), { email: 'tutor@example.com' });
+    assert.deepEqual(normalizeEmail('a.b+c@sub.example.co.il'), { email: 'a.b+c@sub.example.co.il' });
+  });
+
+  it('rejects malformed and over-long addresses', () => {
+    for (const input of ['', 'tutor', 'tutor@', '@example.com', 'tutor@example', 'tu tor@example.com', 'a@b@c.com']) {
+      assert.ok('error' in normalizeEmail(input), input);
+    }
+    assert.ok('error' in normalizeEmail(`${'a'.repeat(243)}@example.com`));
+    assert.ok('email' in normalizeEmail(`${'a'.repeat(242)}@example.com`));
+  });
+});
+
+describe('isAllowedImageType', () => {
+  it('allows JPEG, PNG and WebP only', () => {
+    for (const t of ['image/jpeg', 'image/png', 'image/webp']) assert.ok(isAllowedImageType(t), t);
+    for (const t of ['image/gif', 'image/svg+xml', 'image/heic', '', 'text/html']) assert.ok(!isAllowedImageType(t), t);
+  });
+});
+
+describe('coverCrop', () => {
+  it('takes the centred square', () => {
+    assert.deepEqual(coverCrop(1600, 900), { sx: 350, sy: 0, size: 900 });
+    assert.deepEqual(coverCrop(900, 1601), { sx: 0, sy: 350, size: 900 });
+    assert.deepEqual(coverCrop(512, 512), { sx: 0, sy: 0, size: 512 });
   });
 });

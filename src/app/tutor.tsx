@@ -1,9 +1,11 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
+import { ContactBlock } from '@/components/ContactBlock';
 import { ReviewList } from '@/components/ReviewList';
 import { SlotPicker } from '@/components/SlotPicker';
 import { EmptyState, LoadingState } from '@/components/States';
@@ -99,13 +101,16 @@ function TutorProfile({ id }: { id?: string }) {
   return (
     <ScrollView>
       <View style={ui.screen}>
-        {tutor.photo_url ? <Image source={{ uri: tutor.photo_url }} style={styles.photo} /> : null}
+        <View style={styles.photo}>
+          <Avatar name={tutor.display_name} uri={tutor.photo_url} size={120} />
+        </View>
         <Text style={ui.title}>{tutor.display_name}</Text>
         {tutor.bio ? <Text style={ui.text}>{tutor.bio}</Text> : null}
         <Section title="מקצועות" value={tutor.subjects.join(', ')} />
         <Section title="שלבים" value={tutor.levels.join(', ')} />
         <Section title="אזורים" value={tutor.regions.join(', ')} />
         <Section title="אופן הלימוד" value={modeLabel(tutor)} />
+        <ContactBlock contact={tutor} />
         <CopyLink tutorId={tutor.id} />
 
         <Text style={ui.heading}>בחירת מועד</Text>
@@ -136,7 +141,7 @@ function TutorProfile({ id }: { id?: string }) {
             />
             <Text style={ui.muted}>
               {tutor.auto_confirm ? 'השיעור נקבע מיד עם ההזמנה.' : 'המורה מאשר/ת כל הזמנה.'} ביטול עד{' '}
-              {tutor.cancel_window_hours} שעות לפני השיעור. פרטי התשלום ויצירת הקשר יוצגו לאחר אישור השיעור.
+              {tutor.cancel_window_hours} שעות לפני השיעור. פרטי התשלום יוצגו לאחר אישור השיעור.
             </Text>
           </>
         )}
@@ -148,7 +153,7 @@ function TutorProfile({ id }: { id?: string }) {
 }
 
 const styles = StyleSheet.create({
-  photo: { width: 120, height: 120, borderRadius: 60, alignSelf: 'center' },
+  photo: { alignSelf: 'center' },
   section: { gap: 2 },
   copy: { gap: 4, alignItems: 'flex-start' },
 });
