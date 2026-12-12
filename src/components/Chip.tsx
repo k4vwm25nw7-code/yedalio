@@ -1,18 +1,19 @@
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 
+import { PressableScale } from './PressableScale';
 import { colors, fonts, radius, space, type } from './theme';
 
 type Props = { label: string; selected: boolean; onPress: () => void };
 
 export function Chip({ label, selected, onPress }: Props) {
   return (
-    <Pressable
+    <PressableScale
       accessibilityRole="checkbox"
       accessibilityState={{ checked: selected }}
       onPress={onPress}
       style={[styles.chip, selected && styles.selected]}>
       <Text style={[styles.label, selected && styles.selectedLabel]}>{label}</Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 

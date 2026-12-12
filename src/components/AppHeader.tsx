@@ -16,8 +16,29 @@ function NavLink({ href, label }: { href: Href; label: string }) {
   );
 }
 
+export type NavItem = { href: Href; label: string };
+
+// The app's destinations for the current viewer; sign-out is separate.
+export function useNavItems(): NavItem[] {
+  const { session, role } = useAuth();
+  if (!session) return [{ href: '/', label: 'מורים' }, { href: '/login', label: 'התחברות' }];
+  return [
+    { href: '/', label: 'מורים' },
+    { href: '/my-bookings', label: 'השיעורים שלי' },
+    ...(role === 'tutor'
+      ? [
+          { href: '/dashboard', label: 'לוח מורה' },
+          { href: '/availability', label: 'זמינות' },
+        ]
+      : []),
+    ...(role === 'admin' ? [{ href: '/admin', label: 'ניהול' }] : []),
+    { href: '/become-tutor', label: role === 'tutor' ? 'הפרופיל שלי' : 'הצטרפות כמורה' },
+  ] satisfies NavItem[];
+}
+
 export function AppHeader() {
-  const { session, role, signOut } = useAuth();
+  const { session, signOut } = useAuth();
+  const items = useNavItems();
   const { top } = useSafeAreaInsets();
   return (
     <View style={[styles.header, { paddingTop: top + space.md }]}>
@@ -28,25 +49,14 @@ export function AppHeader() {
         </Pressable>
       </Link>
       <View style={styles.nav}>
-        <NavLink href="/" label="מורים" />
+        {items.map((item) => (
+          <NavLink key={item.label} href={item.href} label={item.label} />
+        ))}
         {session ? (
-          <>
-            <NavLink href="/my-bookings" label="השיעורים שלי" />
-            {role === 'tutor' ? (
-              <>
-                <NavLink href="/dashboard" label="לוח מורה" />
-                <NavLink href="/availability" label="זמינות" />
-              </>
-            ) : null}
-            {role === 'admin' ? <NavLink href="/admin" label="ניהול" /> : null}
-            <NavLink href="/become-tutor" label={role === 'tutor' ? 'הפרופיל שלי' : 'הצטרפות כמורה'} />
-            <Pressable accessibilityRole="button" onPress={signOut}>
-              <Text style={styles.link}>התנתקות</Text>
-            </Pressable>
-          </>
-        ) : (
-          <NavLink href="/login" label="התחברות" />
-        )}
+          <Pressable accessibilityRole="button" onPress={signOut}>
+            <Text style={styles.link}>התנתקות</Text>
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );

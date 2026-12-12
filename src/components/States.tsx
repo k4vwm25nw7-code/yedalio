@@ -1,4 +1,15 @@
-import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
+import { useEffect } from 'react';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { Button } from './Button';
 import { colors, radius, space, type } from './theme';
@@ -13,12 +24,32 @@ export function LoadingState() {
   );
 }
 
-export function EmptyState({ title, hint }: { title: string; hint?: string }) {
+// The logo mark drifts gently up and down; still when reduce motion is on.
+function FloatingMark() {
+  const reduce = useReducedMotion();
+  const lift = useSharedValue(0);
+  useEffect(() => {
+    if (reduce) return;
+    lift.value = withRepeat(
+      withTiming(1, { duration: 2400, easing: Easing.inOut(Easing.sin), reduceMotion: ReduceMotion.System }),
+      -1,
+      true,
+    );
+    return () => cancelAnimation(lift);
+  }, [reduce, lift]);
+  const style = useAnimatedStyle(() => ({ transform: [{ translateY: -6 * lift.value }] }));
+  return <Animated.Image source={logo} style={[styles.mark, style]} />;
+}
+
+type EmptyProps = { title: string; hint?: string; action?: { title: string; onPress: () => void } };
+
+export function EmptyState({ title, hint, action }: EmptyProps) {
   return (
     <View style={styles.empty}>
-      <Image source={logo} style={styles.mark} />
+      <FloatingMark />
       <Text style={styles.title}>{title}</Text>
       {hint ? <Text style={styles.hint}>{hint}</Text> : null}
+      {action ? <Button title={action.title} variant="secondary" onPress={action.onPress} /> : null}
     </View>
   );
 }
