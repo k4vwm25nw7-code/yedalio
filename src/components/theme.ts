@@ -35,8 +35,8 @@ export const colors = {
   onBrandBorder: 'rgba(255, 255, 255, 0.24)',
   onBrandMuted: 'rgba(255, 255, 255, 0.82)',
   scrim: 'rgba(17, 14, 48, 0.48)',
-  glow: 'rgba(245, 164, 58, 0.55)',
-  glowFade: 'rgba(245, 164, 58, 0)',
+  glow: 'rgba(252, 211, 136, 0.32)',
+  glowFade: 'rgba(252, 211, 136, 0)',
   violetGlow: 'rgba(139, 92, 246, 0.45)',
   violetGlowFade: 'rgba(139, 92, 246, 0)',
 };
@@ -58,7 +58,7 @@ export const gradient = `linear-gradient(135deg, ${colors.brandDeep}, ${colors.p
 // The hero stage: brand gradient with a soft amber glow away from the text
 // (top-left, the end side in RTL) and a violet bloom at the bottom.
 export const heroGradient = [
-  `radial-gradient(circle at 8% 0%, ${colors.glow}, ${colors.glowFade} 52%)`,
+  `radial-gradient(ellipse 120% 80% at 92% -10%, ${colors.glow}, ${colors.glowFade} 58%)`,
   `radial-gradient(circle at 100% 100%, ${colors.violetGlow}, ${colors.violetGlowFade} 60%)`,
   `linear-gradient(160deg, ${colors.brandDeep} 10%, ${colors.brandMid} 60%, ${colors.primary})`,
 ].join(', ');

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Extrapolation,
   interpolate,
@@ -204,7 +204,11 @@ export default function Browse() {
 
   return (
     <View style={styles.screen}>
-      <Animated.ScrollView onScroll={onScroll} scrollEventThrottle={16}>
+      <Animated.ScrollView
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        showsVerticalScrollIndicator={false}
+        style={styles.scroll}>
         <View style={[styles.hero, { height: HERO_HEIGHT + top }]}>
           <Animated.View style={[styles.stage, stageStyle]} />
           <Animated.View style={[styles.heroText, { paddingTop: top + BAR_HEIGHT + space.lg }, titleStyle]}>
@@ -301,8 +305,9 @@ export default function Browse() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
+  scroll: Platform.OS === 'web' ? { scrollbarWidth: 'none' as const } : undefined,
   hero: { overflow: 'hidden', backgroundColor: colors.brandDeep },
-  stage: { ...StyleSheet.absoluteFill, backgroundColor: colors.brandDeep, backgroundImage: heroGradient },
+  stage: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.brandDeep, backgroundImage: heroGradient },
   heroText: {
     paddingHorizontal: space.xl,
     gap: space.sm,
