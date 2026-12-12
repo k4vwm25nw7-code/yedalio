@@ -9,10 +9,16 @@ import { colors, type, ui } from '@/components/theme';
 import { availableOn, listApprovedTutors } from '@/lib/api';
 import {
   addDays,
+  DOMAINS,
   LEVELS,
+  levelsOf,
+  MUSIC_LEVELS,
+  MUSIC_SUBJECTS,
   parseMaxPrice,
   REGIONS,
   SUBJECTS,
+  subjectsOf,
+  type Domain,
   type Tutor,
   type TutorFilters,
 } from '@/lib/domain';
@@ -48,6 +54,11 @@ function ChipRow<T extends string>({
 }
 
 const asOptions = (list: readonly string[]) => list.map((v) => ({ value: v, label: v }));
+const DOMAIN_OPTIONS = [
+  { value: 'all', label: 'הכל' },
+  { value: 'academic', label: DOMAINS.academic },
+  { value: 'music', label: DOMAINS.music },
+] as const;
 const MODES = [
   { value: 'online', label: 'אונליין' },
   { value: 'in_person', label: 'פרונטלי' },
@@ -104,13 +115,31 @@ export default function Browse() {
   const set = <K extends keyof TutorFilters>(key: K) => (v: TutorFilters[K]) =>
     setFilters((f) => ({ ...f, [key]: v }));
 
+  // "הכל" is no domain. A subject or level outside the new domain is cleared.
+  const setDomain = (next: Domain | undefined) =>
+    setFilters((f) => ({
+      ...f,
+      domain: next,
+      subject: !next || (f.subject !== undefined && subjectsOf(next).some((s) => s === f.subject)) ? f.subject : undefined,
+      level: !next || (f.level !== undefined && levelsOf(next).some((l) => l === f.level)) ? f.level : undefined,
+    }));
+
+  const subjectList = filters.domain ? subjectsOf(filters.domain) : [...SUBJECTS, ...MUSIC_SUBJECTS];
+  const levelList = filters.domain ? levelsOf(filters.domain) : [...LEVELS, ...MUSIC_LEVELS];
+
   return (
     <ScrollView>
       <View style={ui.screen}>
         <Text style={ui.title}>מוצאים מורה פרטי</Text>
+        <ChipRow
+          label="תחום"
+          options={DOMAIN_OPTIONS}
+          value={filters.domain ?? 'all'}
+          onChange={(v) => setDomain(v === 'academic' || v === 'music' ? v : undefined)}
+        />
         <ChipRow label="אזור" options={asOptions(REGIONS)} value={filters.region} onChange={set('region')} />
-        <ChipRow label="שלב" options={asOptions(LEVELS)} value={filters.level} onChange={set('level')} />
-        <ChipRow label="מקצוע" options={asOptions(SUBJECTS)} value={filters.subject} onChange={set('subject')} />
+        <ChipRow label="שלב" options={asOptions(levelList)} value={filters.level} onChange={set('level')} />
+        <ChipRow label="מקצוע" options={asOptions(subjectList)} value={filters.subject} onChange={set('subject')} />
         <ChipRow label="אופן הלימוד" options={MODES} value={filters.mode} onChange={set('mode')} />
         {today ? <ChipRow label="פנוי בתאריך" options={dayOptions(today)} value={day} onChange={setDay} /> : null}
         <Field
