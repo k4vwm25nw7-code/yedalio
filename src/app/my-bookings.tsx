@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { ActivityIndicator, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BookingCard } from '@/components/BookingCard';
@@ -30,6 +30,7 @@ import {
   REVIEW_MAX,
   type Tutor,
 } from '@/lib/domain';
+import { useNow } from '@/lib/useNow';
 
 export default function MyBookings() {
   const { session, loading } = useAuth();
@@ -40,7 +41,6 @@ export default function MyBookings() {
 }
 
 type Data = {
-  now: Date;
   bookings: Booking[];
   contacts: Record<string, TutorPrivate>;
   reviewed: Set<string>;
@@ -51,7 +51,6 @@ async function fetchData(userId: string): Promise<Data> {
   const confirmedTutors = [...new Set(bookings.filter((b) => b.status === 'confirmed').map((b) => b.tutor_id))];
   const privs = await listTutorPrivate(confirmedTutors);
   return {
-    now: new Date(),
     bookings,
     contacts: Object.fromEntries(privs.map((p) => [p.tutor_id, p])),
     reviewed: new Set(reviewed),
@@ -135,17 +134,23 @@ function StudentBookings({ userId }: { userId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [moving, setMoving] = useState<Moving | null>(null);
+  const now = useNow();
 
-  useEffect(() => {
-    let active = true;
-    fetchData(userId).then(
-      (loaded) => active && setData(loaded),
-      () => active && setError('לא הצלחנו לטעון את השיעורים'),
-    );
-    return () => {
-      active = false;
-    };
-  }, [userId]);
+  // Refetch on every focus, e.g. after booking or rescheduling on /book; an
+  // open slot picker closes because its booking may have moved.
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      setMoving(null);
+      fetchData(userId).then(
+        (loaded) => active && setData(loaded),
+        () => active && setError('לא הצלחנו לטעון את השיעורים'),
+      );
+      return () => {
+        active = false;
+      };
+    }, [userId]),
+  );
 
   async function reload() {
     try {
@@ -184,11 +189,11 @@ function StudentBookings({ userId }: { userId: string }) {
     }
   }
 
-  if (!data) {
+  if (!data || !now) {
     return error ? <Text style={[ui.error, styles.pad]}>{error}</Text> : <ActivityIndicator style={styles.pad} />;
   }
 
-  const { now, bookings, contacts, reviewed } = data;
+  const { bookings, contacts, reviewed } = data;
   const isUpcoming = (b: Booking) => ACTIVE_STATUSES.includes(b.status) && Date.parse(b.ends_at) > now.getTime();
   const upcoming = bookings.filter(isUpcoming);
   const past = bookings.filter((b) => !isUpcoming(b)).reverse();
@@ -259,11 +264,16 @@ function StudentBookings({ userId }: { userId: string }) {
 
         <Text style={ui.heading}>שיעורים קודמים</Text>
         {past.length === 0 ? <Text style={ui.muted}>אין עדיין שיעורים קודמים.</Text> : null}
-        {past.map((b) => (
-          <BookingCard key={b.id} booking={b}>
-            {reviewOn.has(b.id) ? <ReviewForm tutorId={b.tutor_id} userId={userId} onDone={reload} /> : null}
-          </BookingCard>
-        ))}
+        {past.map((b) => {
+          // Confirmed lessons keep payment and contact details after they end.
+          const contact = b.status === 'confirmed' ? contacts[b.tutor_id] : undefined;
+          return (
+            <BookingCard key={b.id} booking={b}>
+              {contact ? <Contact contact={contact} /> : null}
+              {reviewOn.has(b.id) ? <ReviewForm tutorId={b.tutor_id} userId={userId} onDone={reload} /> : null}
+            </BookingCard>
+          );
+        })}
       </View>
     </ScrollView>
   );
