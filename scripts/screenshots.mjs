@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-import { addDays, computeSlots, jerusalemDay, weekdayOf, WEEKDAYS, zonedToUtc } from '../src/lib/domain.ts';
+import { addDays, computeSlots, jerusalemDay, MUSIC_SUBJECTS, weekdayOf, WEEKDAYS, zonedToUtc } from '../src/lib/domain.ts';
 
 import { anonClient, SUPABASE_URL } from './lib/supabase-admin.mjs';
 
@@ -463,6 +463,59 @@ function buildFixtures(demos, demoCalendar, { tutor }) {
   };
 }
 
+// Quoted Postgres array literal, the form pgArrayLiteral emits for `cs` and `ov`.
+function quotedPgArray(literal) {
+  if (!literal.startsWith('{') || !literal.endsWith('}')) return null;
+  const values = [];
+  const body = literal.slice(1, -1);
+  for (let i = 0; i < body.length; ) {
+    if (body[i] !== '"') return null;
+    let value = '';
+    i += 1;
+    while (i < body.length) {
+      if (body[i] === '\\') {
+        value += body[i + 1] ?? '';
+        i += 2;
+        continue;
+      }
+      if (body[i] === '"') break;
+      value += body[i];
+      i += 1;
+    }
+    if (body[i] !== '"') return null;
+    i += 1;
+    values.push(value);
+    if (i === body.length) break;
+    if (body[i] !== ',') return null;
+    i += 1;
+  }
+  return values;
+}
+
+function matchesArrayFilter(values, raw) {
+  const dot = raw.indexOf('.');
+  if (dot < 0) return true;
+  const op = raw.slice(0, dot);
+  if (op !== 'ov' && op !== 'cs') return true;
+  const list = quotedPgArray(raw.slice(dot + 1));
+  if (!list) return false;
+  return op === 'ov' ? values.some((v) => list.includes(v)) : list.every((v) => values.includes(v));
+}
+
+// Domain browse uses subjects=ov.{...}; subject, level and region chips use cs.
+function matchesBrowseFilters(row, params) {
+  for (const [column, field] of [
+    ['subjects', 'subjects'],
+    ['levels', 'levels'],
+    ['regions', 'regions'],
+  ]) {
+    for (const raw of params.getAll(column)) {
+      if (!matchesArrayFilter(row[field], raw)) return false;
+    }
+  }
+  return true;
+}
+
 // Requests of users.waiting stay paused (in flight) until released, so the
 // screen shows its loading state for as long as the shot needs.
 const held = [];
@@ -520,7 +573,9 @@ async function serveFixtures(cdp, demos, fx, users) {
         else if (status === 'eq.pending') rows = [fx.pending];
         else if (status === 'eq.approved') {
           const only = id?.startsWith('in.(') ? id.slice(4, -1).split(',') : null;
-          const list = only ? demos.filter((d) => only.includes(d.id)) : demos;
+          const list = (only ? demos.filter((d) => only.includes(d.id)) : demos).filter((d) =>
+            matchesBrowseFilters(d, params),
+          );
           // Emulate an API cap below the requested page size.
           const limit = Math.min(3, Number(params.get('limit') ?? 3));
           rows = list.slice(offset, offset + limit);
@@ -614,7 +669,7 @@ try {
     .order('created_at', { ascending: false })
     .order('id', { ascending: false });
   if (demoError) throw new Error('Could not load real demo tutors');
-  if (demos.length !== 9) throw new Error(`Expected 9 approved demo tutors, got ${demos.length}`);
+  if (demos.length !== 13) throw new Error(`Expected 13 approved demo tutors, got ${demos.length}`);
   const [demo] = demos;
   if (!demo.photo_url || !demo.whatsapp) throw new Error('The first demo tutor has no photo or WhatsApp; run npm run seed');
   const [types, hours] = await Promise.all([
@@ -648,7 +703,21 @@ try {
       : `יום ${WEEKDAYS[weekdayOf(fx.searchDay)]} ${searchDate}/${searchMonth}`;
   const [, weekEndMonth, weekEndDate] = addDays(fx.weekStart, 6).split('-').map(Number);
   const weekEndLabel = `${weekEndDate}/${weekEndMonth}`;
-  await shoot(cdp, '1-browse', { path: '', waitFor: ['נמצאו 9 מורים', ...demos.map((row) => row.display_name)] });
+  const musicDemos = demos.filter((row) => row.subjects.some((s) => MUSIC_SUBJECTS.includes(s)));
+  const academicDemo = demos.find((row) => !musicDemos.includes(row));
+  if (musicDemos.length === 0 || !academicDemo) throw new Error('Expected academic and music demo tutors; run npm run seed');
+  await shoot(cdp, '1-browse', { path: '', waitFor: [`נמצאו ${demos.length} מורים`, 'תחום', ...demos.map((row) => row.display_name)] });
+  await shoot(cdp, 'v4-browse-music', {
+    path: '',
+    waitFor: ['תחום', 'מוזיקה', `נמצאו ${demos.length} מורים`],
+    before: async () => {
+      await tap(cdp, 'מוזיקה');
+      await waitForText(cdp, [`נמצאו ${musicDemos.length} מורים`, ...musicDemos.map((row) => row.display_name)]);
+      const leaked = await cdp.eval(`document.body.innerText.includes(${JSON.stringify(academicDemo.display_name)})`);
+      if (leaked) throw new Error('Music filter still shows an academic tutor');
+    },
+    waitAfter: [`נמצאו ${musicDemos.length} מורים`, musicDemos[0].display_name],
+  });
   await shoot(cdp, '2-tutor-profile', {
     path: `tutor?id=${demo.id}`,
     waitFor: [demo.display_name, '₪', 'ביקורות', 'יצירת קשר', 'שלחו הודעה בוואטסאפ'],
@@ -681,7 +750,7 @@ try {
   });
   await shoot(cdp, 'v2-search-date', {
     path: '',
-    waitFor: ['נמצאו 9 מורים', searchLabel],
+    waitFor: [`נמצאו ${demos.length} מורים`, searchLabel],
     before: async () => {
       await tap(cdp, searchLabel);
       await scrollTo(cdp, 'פנוי בתאריך');
@@ -691,7 +760,7 @@ try {
   await shoot(cdp, 'v3-tutor-edit', {
     path: 'become-tutor',
     session: tutor.session,
-    waitFor: ['פרופיל המורה שלי', 'החלפת תמונה', 'פרטי קשר (מוצגים לכולם)', 'זה גם מספר הוואטסאפ שלי'],
+    waitFor: ['פרופיל המורה שלי', 'החלפת תמונה', 'כלי נגינה', 'רמות נגינה', 'פרטי קשר (מוצגים לכולם)', 'זה גם מספר הוואטסאפ שלי'],
     fullHeight: true,
   });
   await shoot(cdp, '5-admin-pending', {
