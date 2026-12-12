@@ -328,6 +328,18 @@ export function slotCovered(slot: Date, lessonMinutes: number, bufferMin: number
   return start >= loaded.from && start + (lessonMinutes + bufferMin) * 60_000 <= loaded.to;
 }
 
+// Hours [first, last) shown on the week grid: 06-24, widened to fit every
+// lesson (migrated v1 lessons may start before 06:00 or run past midnight).
+export function gridHours(lessons: readonly { startMin: number; minutes: number }[]): { first: number; last: number } {
+  let first = DAY_START_MIN / 60;
+  let last = DAY_END_MIN / 60;
+  for (const l of lessons) {
+    first = Math.min(first, Math.floor(l.startMin / 60));
+    last = Math.max(last, Math.ceil((l.startMin + l.minutes) / 60));
+  }
+  return { first, last };
+}
+
 export function canStudentCancel(startsAt: string, cancelWindowHours: number, now: Date): boolean {
   return now.getTime() < Date.parse(startsAt) - cancelWindowHours * 3_600_000;
 }

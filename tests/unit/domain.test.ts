@@ -10,6 +10,7 @@ import {
   canStudentCancel,
   canTransition,
   computeSlots,
+  gridHours,
   jerusalemDay,
   jerusalemParts,
   LEVELS,
@@ -315,6 +316,17 @@ describe('busyWindow and slotCovered', () => {
   it('does not cover slots that start before the window', () => {
     const w = busyWindow(now, settings);
     assert.equal(slotCovered(new Date(now.getTime() - 60_000), 30, 0, w), false);
+  });
+});
+
+describe('gridHours', () => {
+  it('is 06-24 when every lesson fits', () => {
+    assert.deepEqual(gridHours([]), { first: 6, last: 24 });
+    assert.deepEqual(gridHours([{ startMin: 6 * 60, minutes: 60 }, { startMin: 23 * 60, minutes: 60 }]), { first: 6, last: 24 });
+  });
+  it('widens for a migrated lesson before 06:00 or past midnight', () => {
+    assert.deepEqual(gridHours([{ startMin: 4 * 60 + 30, minutes: 60 }]), { first: 4, last: 24 });
+    assert.deepEqual(gridHours([{ startMin: 23 * 60 + 30, minutes: 60 }]), { first: 6, last: 25 });
   });
 });
 
