@@ -24,7 +24,7 @@ create table public.lesson_types (
   tutor_id uuid not null references public.tutors (id) on delete cascade,
   name text not null check (char_length(name) between 1 and 60),
   minutes integer not null check (minutes between 30 and 180 and minutes % 15 = 0),
-  price_ils integer not null check (price_ils > 0),
+  price_ils integer not null check (price_ils between 1 and 100000),
   created_at timestamptz not null default now()
 );
 
