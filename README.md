@@ -78,7 +78,7 @@ npm run check-secrets    # scans the git index for secrets
 bash scripts/check-secrets.sh --self-test
 ```
 
-Screenshots (headless Chrome, 390x844 @2x) of browse, tutor profile and admin list, plus the v2 shots `v2-tutor-slots`, `v2-booking-confirm`, `v2-tutor-week`, `v2-availability` and `v2-search-date`. Every table and RPC response comes from local fixtures, so nothing is written to the live database:
+Screenshots (headless Chrome, 390x844 @2x) of browse, tutor profile and admin list, plus the v2 shots `v2-tutor-slots`, `v2-booking-confirm`, `v2-tutor-week`, `v2-availability` and `v2-search-date`. Signed-in sessions, role lookups and every table and RPC response come from local fixtures, so no users are created and nothing is written to the live database:
 
 ```bash
 node scripts/screenshots.mjs --url http://localhost:3000/yedalio/ [--out DIR]

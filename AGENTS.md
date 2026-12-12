@@ -66,7 +66,7 @@ Run lint and typecheck before declaring any task done.
 - Only the Supabase URL and the **anon** key may appear in the repo (`src/lib/config.ts`).
 - The service role key, db password and `SUPABASE_ACCESS_TOKEN` live outside the repo (`~/.config/supabase-yedalio/`, env). Never print, log, echo or commit them; scripts read them at runtime and pass the token to curl without putting it in argv.
 - `npm install` sets `core.hooksPath=.githooks`, so `scripts/check-secrets.sh` runs before every push. Do not bypass it.
-- Test and screenshot users are throwaway (`test-*@example.com`) and must be deleted in `after()`/`finally`, even on failure. Tests never touch demo tutors (the suite asserts their rows are unchanged); only the seed writes them. Screenshot pages get every table and `rpc/*` call from local fixtures, so nothing they show is written to the live database. Use admin `createUser({ email_confirm: true })` and `generateLink` + `verifyOtp` so no email is sent.
+- Test users are throwaway (`test-*@example.com`) and must be deleted in `after()`/`finally`, even on failure. Tests never touch demo tutors (the suite asserts their rows are unchanged); only the seed writes them. Screenshots create no users: their signed-in sessions, role lookups, tables and `rpc/*` calls all come from local fixtures (browser auth calls are blocked), so the runner writes nothing to the live database. Use admin `createUser({ email_confirm: true })` and `generateLink` + `verifyOtp` so no email is sent.
 
 ## Conventions
 

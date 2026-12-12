@@ -1,16 +1,16 @@
 // Captures 390x844 @2x screenshots of the main screens with headless Chrome
-// over raw CDP (Node's built-in WebSocket). Signed-in screens use throwaway
-// users (never approved) whose sessions are injected only into trusted
-// origins. Chrome and the users are cleaned up on completion or interruption.
-// Browser REST and RPC calls are answered locally: real demo tutors with their
-// real lesson types and hours, plus fixtures (bookings, busy ranges, reviews,
-// the screenshot tutor's calendar) generated relative to now. Nothing is
-// written to the live database except the throwaway users.
+// over raw CDP (Node's built-in WebSocket). Signed-in screens use fixture
+// users: unsigned local sessions, injected only into trusted origins, that the
+// live API would reject. Browser REST and RPC calls (role lookups included) are
+// answered locally: real demo tutors with their real lesson types and hours,
+// plus fixtures (users, the screenshot tutor and its calendar, bookings, busy
+// ranges, reviews) generated relative to now. Browser auth calls are blocked.
+// The script only reads demo tutors with the anon key; nothing is written to
+// the live database. Chrome is cleaned up on completion or interruption.
 //
 // Usage: node scripts/screenshots.mjs [--url http://localhost:3000/yedalio/] [--out DIR]
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,7 +19,7 @@ import { parseArgs } from 'node:util';
 
 import { addDays, computeSlots, jerusalemDay, weekdayOf, WEEKDAYS, zonedToUtc } from '../src/lib/domain.ts';
 
-import { adminClient, anonClient, signInAs, SUPABASE_URL } from './lib/supabase-admin.mjs';
+import { anonClient, SUPABASE_URL } from './lib/supabase-admin.mjs';
 
 const { values: args } = parseArgs({
   options: {
@@ -255,7 +255,6 @@ async function shoot(cdp, name, { path, session, waitFor, before, waitAfter = []
 const PENDING_NAME = 'אורי גולן';
 const FIXTURE_TUTOR_NAME = 'מורה לצילום מסך';
 const FIXTURE_NOTE = 'היי, אשמח לשיעור הכנה לבגרות 5 יחידות במתמטיקה.';
-// Inserted for the throwaway tutor (only insertable columns).
 const TUTOR_FIELDS = {
   display_name: FIXTURE_TUTOR_NAME,
   photo_url: null,
@@ -271,6 +270,40 @@ const fixtureTutor = (id, name, status) => ({
   ...TUTOR_FIELDS, ...SETTINGS, id, display_name: name, price_ils: 120, status, is_demo: false,
 });
 const fixtureId = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const base64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+// A signed-in session for a fixture user. The token is unsigned, so it is
+// useless against the live API; every request carrying it is answered locally.
+function fixtureUser(n, role) {
+  const id = fixtureId(n);
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const email = `screenshot-${role}@example.com`;
+  const user = {
+    id,
+    aud: 'authenticated',
+    role: 'authenticated',
+    email,
+    app_metadata: { provider: 'email' },
+    user_metadata: {},
+    created_at: new Date().toISOString(),
+  };
+  const accessToken = [
+    base64url({ alg: 'none', typ: 'JWT' }),
+    base64url({ sub: id, role: 'authenticated', aud: 'authenticated', email, exp }),
+    'fixture',
+  ].join('.');
+  return {
+    id,
+    role,
+    session: {
+      access_token: accessToken,
+      refresh_token: 'fixture',
+      token_type: 'bearer',
+      expires_in: 3600,
+      expires_at: exp,
+      user,
+    },
+  };
+}
 const hm = (hhmm) => hhmm.split(':').map(Number).reduce((h, m) => h * 60 + m);
 const REVIEWS = [
   { rating: 5, body: 'הסבירה סבלנית וברורה, הבת שלי עלתה ב-20 נקודות במבחן.' },
@@ -363,9 +396,9 @@ function buildFixtures(demos, demoCalendar, { tutor }) {
   };
 }
 
-// Only our throwaway users' role lookups can reach the live REST API.
-async function serveFixtures(cdp, demos, fx, { adm, student, tutor }) {
-  const users = [adm.id, student.id, tutor.id].map((id) => `eq.${id}`);
+async function serveFixtures(cdp, demos, fx, users) {
+  const { tutor } = users;
+  const roles = new Map(Object.values(users).map((u) => [`eq.${u.id}`, u.role]));
   const cors = [
     { name: 'Access-Control-Allow-Origin', value: ORIGIN },
     { name: 'Access-Control-Allow-Headers', value: '*' },
@@ -384,10 +417,6 @@ async function serveFixtures(cdp, demos, fx, { adm, student, tutor }) {
       return;
     }
     if (request.method === 'GET') {
-      if (pathname === '/rest/v1/profiles' && users.includes(id) && params.get('select') === 'role') {
-        await cdp.send('Fetch.continueRequest', { requestId });
-        return;
-      }
       const table = pathname.replace('/rest/v1/', '');
       if (table === 'tutors') {
         if (id?.startsWith('eq.')) rows = tutorsById.filter((row) => id === `eq.${row.id}`);
@@ -406,6 +435,8 @@ async function serveFixtures(cdp, demos, fx, { adm, student, tutor }) {
           rows = Object.values(fx.calendars).flatMap((c) => c.lesson_types).filter((t) => id === `eq.${t.id}`);
         }
       }
+      // getMyRole asks for a single object, not an array.
+      if (table === 'profiles' && roles.has(id) && params.get('select') === 'role') rows = { role: roles.get(id) };
       if (table === 'reviews' && tutorFilter) rows = tutorFilter === fx.demo.id ? fx.reviews : [];
       if (table === 'bookings') {
         rows = offset === 0 && (!tutorFilter || tutorFilter === tutor.id) && !params.get('student_id') ? fx.bookings : [];
@@ -430,97 +461,20 @@ async function serveFixtures(cdp, demos, fx, { adm, student, tutor }) {
       body: Buffer.from(JSON.stringify(rows)).toString('base64'),
     });
   });
-  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: `${SUPABASE_URL}/rest/v1/*` }] });
+  // Auth calls are not expected; failing them keeps the fixture sessions local.
+  await cdp.send('Fetch.enable', {
+    patterns: [{ urlPattern: `${SUPABASE_URL}/rest/v1/*` }, { urlPattern: `${SUPABASE_URL}/auth/v1/*` }],
+  });
 }
-// Exclusive to screenshots. The old test-<role> prefix was shared with RLS,
-// so it is not safe for a screenshot sweep.
-const SCREENSHOT_EMAIL = /^test-screenshot-(admin|student|tutor)-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}@example\.com$/;
-const created = new Set();
-let admin;
 let chrome;
-let creating;
 let closing;
-
-async function findScreenshotUsers() {
-  const ids = [];
-  // Collect before deleting, so later pages do not shift under the scan.
-  for (let page = 1; ; page++) {
-    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 100 });
-    if (error) throw new Error(`Could not list screenshot users (HTTP ${error.status ?? 'unknown'})`);
-    for (const user of data.users) if (SCREENSHOT_EMAIL.test(user.email ?? '')) ids.push(user.id);
-    if (data.users.length < 100) return ids;
-  }
-}
-
-async function deleteUsers(ids) {
-  let failures = 0;
-  for (const id of ids) {
-    try {
-      const { error } = await admin.auth.admin.deleteUser(id);
-      if (error && error.status !== 404) failures++;
-      else created.delete(id);
-    } catch {
-      failures++;
-    }
-  }
-  if (failures) throw new Error(`Failed to delete ${failures} screenshot users`);
-}
-
-async function makeUser(role) {
-  signal.throwIfAborted();
-  const email = `test-screenshot-${role}-${randomUUID()}@example.com`;
-  const { data, error } = await admin.auth.admin.createUser({ email, email_confirm: true });
-  if (error) throw new Error(`Could not create screenshot ${role} (HTTP ${error.status ?? 'unknown'})`);
-  const id = data.user.id;
-  created.add(id);
-  signal.throwIfAborted();
-  if (role === 'admin') {
-    const { error } = await admin.from('profiles').update({ role }).eq('id', id);
-    if (error) throw new Error('Could not set screenshot admin role');
-  }
-  let auth;
-  try {
-    auth = await signInAs(admin, email);
-  } catch {
-    throw new Error(`Could not sign in as screenshot ${role}`);
-  }
-  signal.throwIfAborted();
-  if (role === 'tutor') {
-    const { error } = await auth.client.from('tutors').insert({ id, ...TUTOR_FIELDS });
-    if (error) throw new Error('Could not create pending screenshot tutor');
-  }
-  return { id, session: auth.session };
-}
-
-async function makeScreenshotUsers() {
-  const student = await makeUser('student');
-  const tutor = await makeUser('tutor');
-  const adm = await makeUser('admin');
-  return { student, tutor, adm };
-}
 
 function cleanup() {
   return closing ??= (async () => {
-    const results = await Promise.allSettled([
-      chrome?.close(),
-      (async () => {
-        if (!creating) return;
-        // A signal can arrive while a create request is still in flight.
-        // Let it settle before looking up or deleting users.
-        const [creation] = await Promise.allSettled([creating]);
-        try {
-          if (creation.status === 'rejected') {
-            for (const id of await findScreenshotUsers()) created.add(id);
-          }
-        } finally {
-          const count = created.size;
-          await deleteUsers(created);
-          console.log(`Deleted ${count} screenshot users`);
-        }
-      })(),
-    ]);
-    for (const result of results) {
-      if (result.status === 'rejected') reportFailure(result.reason);
+    try {
+      await chrome?.close();
+    } catch (error) {
+      reportFailure(error);
     }
   })();
 }
@@ -543,11 +497,6 @@ process.once('beforeExit', () => void cleanup());
 process.once('exit', () => chrome?.kill('SIGKILL'));
 
 try {
-  admin = adminClient();
-  const leftovers = await findScreenshotUsers();
-  await deleteUsers(leftovers);
-  console.log(`Removed ${leftovers.length} leftover screenshot users`);
-  signal.throwIfAborted();
   mkdirSync(args.out, { recursive: true });
   const anon = anonClient();
   const { data: demos, error: demoError } = await anon
@@ -573,8 +522,7 @@ try {
   signal.throwIfAborted();
   chrome = launchChrome();
   const cdp = await chrome.connect();
-  creating = makeScreenshotUsers();
-  const users = await creating;
+  const users = { student: fixtureUser(901, 'student'), tutor: fixtureUser(902, 'tutor'), adm: fixtureUser(903, 'admin') };
   const { adm, student, tutor } = users;
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
