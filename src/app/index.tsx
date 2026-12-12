@@ -40,7 +40,7 @@ import { useToday } from '@/lib/useToday';
 
 const logo = require('@/assets/images/logo.png');
 
-const HERO_HEIGHT = 300;
+const HERO_HEIGHT = 276;
 const BAR_HEIGHT = 60;
 const SKELETON_CARDS = 4;
 const QUICK_SUBJECTS = 3;

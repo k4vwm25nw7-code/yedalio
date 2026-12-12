@@ -14,6 +14,13 @@ export function formatTimeRange(start: Date | string, end: Date | string): strin
   return `\u2066${formatTime(start)}–${formatTime(end)}\u2069`;
 }
 
+const month = new Intl.DateTimeFormat('he-IL', { timeZone: TIME_ZONE, month: 'short' });
+
+// Short Hebrew month of an instant in Israel time, e.g. "דצמ׳".
+export function formatMonthShort(iso: string): string {
+  return month.format(new Date(iso));
+}
+
 export function formatTime(instant: Date | string): string {
   return time.format(typeof instant === 'string' ? new Date(instant) : instant);
 }
