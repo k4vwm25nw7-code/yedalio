@@ -28,8 +28,10 @@ export default function RootLayout() {
           header: () => <AppHeader />,
           contentStyle: { backgroundColor: colors.background },
           title: 'מפגש',
-        }}
-      />
+        }}>
+        <Stack.Screen name="index" options={{ headerShown: false }} />
+        <Stack.Screen name="tutor" options={{ headerShown: false }} />
+      </Stack>
     </AuthProvider>
   );
 }
