@@ -1,8 +1,9 @@
 {
-  "name": "yedalio",
+  "name": "mifgash",
   "version": "1.0.0",
   "main": "expo-router/entry",
   "dependencies": {
+    "@expo-google-fonts/heebo": "^0.4.2",
     "@supabase/supabase-js": "^2.120.0",
     "expo": "~58.1.2",
     "expo-constants": "~58.0.16",
