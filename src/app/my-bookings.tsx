@@ -1,16 +1,21 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { Linking, StyleSheet, Text, View } from 'react-native';
 
-import { BookingCard } from '@/components/BookingCard';
+import { BookingCard, BookingCardSkeleton } from '@/components/BookingCard';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
+import { Enter } from '@/components/Enter';
 import { ContactBlock } from '@/components/ContactBlock';
 import { Field } from '@/components/Field';
+import { PressableScale } from '@/components/PressableScale';
+import { ScreenShell } from '@/components/ScreenShell';
+import { Segmented } from '@/components/Segmented';
 import { SignInPrompt } from '@/components/SignInPrompt';
+import { Skeleton, useShimmer } from '@/components/Skeleton';
 import { SlotPicker } from '@/components/SlotPicker';
-import { EmptyState, ErrorState, LoadingState } from '@/components/States';
-import { ui } from '@/components/theme';
+import { EmptyState, ErrorState } from '@/components/States';
+import { colors, fonts, radius, space, type, ui } from '@/components/theme';
 import {
   addReview,
   getCalendar,
@@ -28,16 +33,24 @@ import {
   ACTIVE_STATUSES,
   canReview,
   canStudentCancel,
+  jerusalemDay,
   normalizePaymentUrl,
   REVIEW_MAX,
   type Tutor,
 } from '@/lib/domain';
+import { formatDayLabel, formatTimeRange } from '@/lib/format';
 import { useNow } from '@/lib/useNow';
 
 export default function MyBookings() {
   const { session, loading } = useAuth();
-  if (loading) return null;
-  if (!session) return <SignInPrompt message="כדי לראות את השיעורים שלך יש להתחבר." />;
+  if (loading) return <Screen />;
+  if (!session) {
+    return (
+      <Screen>
+        <SignInPrompt message="כדי לראות את השיעורים שלך יש להתחבר." />
+      </Screen>
+    );
+  }
   // Keyed by user so switching accounts drops the previous user's private data.
   return <StudentBookings key={session.user.id} userId={session.user.id} />;
 }
@@ -68,12 +81,12 @@ function Contact({ booking, payment }: { booking: Booking; payment?: TutorPrivat
   const tutor = booking.tutors;
   if (!paymentUrl && !(tutor && (tutor.phone || tutor.email || tutor.whatsapp))) return null;
   return (
-    <View style={styles.block}>
-      <Text style={ui.text}>תשלום וקשר עם המורה:</Text>
+    <View style={styles.panel}>
       {paymentUrl ? (
-        <Text style={ui.link} onPress={() => Linking.openURL(paymentUrl)}>
-          לתשלום ב-PayBox / Bit
-        </Text>
+        <View style={styles.start}>
+          <Text style={styles.panelTitle}>תשלום</Text>
+          <Button title="לתשלום ב-PayBox / Bit" onPress={() => Linking.openURL(paymentUrl)} />
+        </View>
       ) : null}
       {tutor ? <ContactBlock contact={tutor} /> : null}
     </View>
@@ -104,8 +117,8 @@ function ReviewForm({ tutorId, userId, onReviewed }: { tutorId: string; userId: 
   }
 
   return (
-    <View style={styles.block}>
-      <Text style={ui.text}>איך היה השיעור?</Text>
+    <View style={styles.panel}>
+      <Text style={styles.panelTitle}>איך היה השיעור?</Text>
       <View style={ui.row}>
         {[1, 2, 3, 4, 5].map((n) => (
           <Chip key={n} label={`${n} ★`} selected={rating === n} onPress={() => setRating(n)} />
@@ -126,6 +139,57 @@ function ReviewForm({ tutorId, userId, onReviewed }: { tutorId: string; userId: 
 }
 
 type Moving = { booking: Booking; tutor: Tutor; calendar: Calendar };
+type Tab = 'upcoming' | 'past';
+
+function Screen({ summary, children }: { summary?: ReactNode; children?: ReactNode }) {
+  return (
+    <ScreenShell title="השיעורים שלי" summary={summary}>
+      {children}
+    </ScreenShell>
+  );
+}
+
+function NextLessonSkeleton() {
+  const shimmer = useShimmer();
+  return (
+    <View style={styles.next} aria-hidden>
+      <View style={styles.nextText}>
+        <Skeleton shimmer={shimmer} onBrand style={styles.skeletonNextLabel} />
+        <Skeleton shimmer={shimmer} onBrand style={styles.skeletonNextWhen} />
+      </View>
+    </View>
+  );
+}
+
+// "השיעור הבא" with its day, time and tutor; tapping opens its card.
+function NextLesson({ next, onPress }: { next: Booking | undefined; onPress: () => void }) {
+  if (!next) {
+    return (
+      <View style={styles.next}>
+        <Text style={styles.nextWhen}>אין שיעורים קרובים</Text>
+      </View>
+    );
+  }
+  const when = formatDayLabel(jerusalemDay(new Date(next.starts_at)));
+  return (
+    <PressableScale accessibilityRole="button" onPress={onPress} style={styles.next}>
+      <View style={styles.nextText}>
+        <Text style={styles.nextLabel}>השיעור הבא</Text>
+        <Text style={styles.nextWhen} numberOfLines={1}>
+          {when} · {formatTimeRange(next.starts_at, next.ends_at)}
+        </Text>
+        {next.tutors ? (
+          <Text style={styles.nextLabel} numberOfLines={1}>
+            עם {next.tutors.display_name}
+          </Text>
+        ) : null}
+      </View>
+      <Text style={styles.nextChevron}>‹</Text>
+    </PressableScale>
+  );
+}
+
+const browseAction = { title: 'מציאת מורה', onPress: () => router.push('/') };
 
 function StudentBookings({ userId }: { userId: string }) {
   const [data, setData] = useState<Data | null>(null);
@@ -136,6 +200,8 @@ function StudentBookings({ userId }: { userId: string }) {
   const latest = useRef(0);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [moving, setMoving] = useState<Moving | null>(null);
+  const [tab, setTab] = useState<Tab>('upcoming');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const now = useNow();
 
   // Refetch on every focus, e.g. after booking or rescheduling on /book; an
@@ -207,6 +273,11 @@ function StudentBookings({ userId }: { userId: string }) {
     }
   }
 
+  function toggle(id: string) {
+    setExpandedId((open) => (open === id ? null : id));
+    if (moving?.booking.id === id) setMoving(null);
+  }
+
   const loadErrorState = loadError ? (
     <ErrorState
       message={loadError}
@@ -218,7 +289,17 @@ function StudentBookings({ userId }: { userId: string }) {
   ) : null;
 
   if (!data || !now) {
-    return loadErrorState ? <View style={ui.screen}>{loadErrorState}</View> : <LoadingState />;
+    return (
+      <Screen summary={loadErrorState ? undefined : <NextLessonSkeleton />}>
+        {loadErrorState ?? (
+          <View role="progressbar" aria-label="טוענים את השיעורים" style={styles.list}>
+            {[0, 1, 2].map((i) => (
+              <BookingCardSkeleton key={i} />
+            ))}
+          </View>
+        )}
+      </Screen>
+    );
   }
 
   const { bookings, payments, reviewed } = data;
@@ -235,78 +316,159 @@ function StudentBookings({ userId }: { userId: string }) {
     }
   }
 
+  const renderUpcoming = (b: Booking) => {
+    const changeable = canStudentCancel(b.starts_at, b.cancel_window_hours, now);
+    // The picker shows only while the booking can still be moved (live clock).
+    const pickerOpen = changeable && moving?.booking.id === b.id;
+    const lessonType = pickerOpen ? moving.calendar.lessonTypes.find((t) => t.id === b.lesson_type_id) : undefined;
+    return (
+      <BookingCard booking={b} expanded={expandedId === b.id} onToggle={() => toggle(b.id)}>
+        {b.status === 'confirmed' ? <Contact booking={b} payment={payments[b.tutor_id]} /> : null}
+        <View style={ui.row}>
+          {b.lesson_type_id ? (
+            <Button
+              title={pickerOpen ? 'סגירה' : 'העברה למועד אחר'}
+              variant="secondary"
+              onPress={() => startMoving(b)}
+              disabled={!changeable}
+              busy={busyId === b.id}
+            />
+          ) : null}
+          <Button
+            title="ביטול השיעור"
+            variant="destructive"
+            onPress={() => cancel(b.id)}
+            disabled={!changeable || busyId === b.id}
+          />
+        </View>
+        {changeable ? null : (
+          <Text style={ui.muted}>
+            אפשר לבטל או להעביר עד {b.cancel_window_hours} שעות לפני השיעור. לשינוי יש לפנות למורה.
+          </Text>
+        )}
+        {pickerOpen && lessonType ? (
+          <SlotPicker
+            tutorId={moving.tutor.id}
+            settings={moving.tutor}
+            lessonType={lessonType}
+            rules={moving.calendar.rules}
+            timeOff={moving.calendar.timeOff}
+            excludeStart={b.starts_at}
+            onSelect={(start) => router.push({ pathname: '/book', params: { start, reschedule: b.id } })}
+          />
+        ) : null}
+      </BookingCard>
+    );
+  };
+
+  // Confirmed lessons keep payment and contact details after they end.
+  const renderPast = (b: Booking) => {
+    const details = b.status === 'confirmed' || reviewOn.has(b.id);
+    return (
+      <BookingCard
+        booking={b}
+        hint={reviewOn.has(b.id) ? 'אפשר לדרג ★' : undefined}
+        expanded={details && expandedId === b.id}
+        onToggle={details ? () => toggle(b.id) : undefined}>
+        {b.status === 'confirmed' ? <Contact booking={b} payment={payments[b.tutor_id]} /> : null}
+        {reviewOn.has(b.id) ? (
+          <ReviewForm tutorId={b.tutor_id} userId={userId} onReviewed={() => markReviewed(b.tutor_id)} />
+        ) : null}
+      </BookingCard>
+    );
+  };
+
+  const list = tab === 'upcoming' ? upcoming : past;
+
   return (
-    <ScrollView>
-      <View style={ui.screen}>
-        <Text style={ui.title}>השיעורים שלי</Text>
-        {loadErrorState}
-        {error ? <Text style={ui.error}>{error}</Text> : null}
-
-        <Text style={ui.heading}>שיעורים קרובים</Text>
-        {upcoming.length === 0 ? <EmptyState title="אין שיעורים קרובים." /> : null}
-        {upcoming.map((b) => {
-          const changeable = canStudentCancel(b.starts_at, b.cancel_window_hours, now);
-          // The picker shows only while the booking can still be moved (live clock).
-          const pickerOpen = changeable && moving?.booking.id === b.id;
-          const lessonType = pickerOpen ? moving.calendar.lessonTypes.find((t) => t.id === b.lesson_type_id) : undefined;
-          return (
-            <BookingCard key={b.id} booking={b}>
-              {b.status === 'confirmed' ? <Contact booking={b} payment={payments[b.tutor_id]} /> : null}
-              <View style={ui.row}>
-                <Button
-                  title="ביטול"
-                  variant="danger"
-                  onPress={() => cancel(b.id)}
-                  disabled={!changeable || busyId === b.id}
-                />
-                {b.lesson_type_id ? (
-                  <Button
-                    title={pickerOpen ? 'סגירה' : 'העברה'}
-                    variant="secondary"
-                    onPress={() => startMoving(b)}
-                    disabled={!changeable}
-                    busy={busyId === b.id}
-                  />
-                ) : null}
-              </View>
-              {changeable ? null : (
-                <Text style={ui.muted}>
-                  אפשר לבטל או להעביר עד {b.cancel_window_hours} שעות לפני השיעור. לשינוי יש לפנות למורה.
-                </Text>
-              )}
-              {pickerOpen && lessonType ? (
-                <SlotPicker
-                  tutorId={moving.tutor.id}
-                  settings={moving.tutor}
-                  lessonType={lessonType}
-                  rules={moving.calendar.rules}
-                  timeOff={moving.calendar.timeOff}
-                  excludeStart={b.starts_at}
-                  onSelect={(start) =>
-                    router.push({ pathname: '/book', params: { start, reschedule: b.id } })
-                  }
-                />
-              ) : null}
-            </BookingCard>
-          );
-        })}
-
-        <Text style={ui.heading}>שיעורים קודמים</Text>
-        {past.length === 0 ? <EmptyState title="אין עדיין שיעורים קודמים." /> : null}
-        {past.map((b) => {
-          // Confirmed lessons keep payment and contact details after they end.
-          return (
-            <BookingCard key={b.id} booking={b}>
-              {b.status === 'confirmed' ? <Contact booking={b} payment={payments[b.tutor_id]} /> : null}
-              {reviewOn.has(b.id) ? <ReviewForm tutorId={b.tutor_id} userId={userId} onReviewed={() => markReviewed(b.tutor_id)} /> : null}
-            </BookingCard>
-          );
-        })}
+    <Screen
+      summary={
+        <NextLesson
+          next={upcoming[0]}
+          onPress={() => {
+            setTab('upcoming');
+            setExpandedId(upcoming[0].id);
+          }}
+        />
+      }>
+      <Segmented
+        label="השיעורים שלי"
+        options={[
+          {
+            value: 'upcoming',
+            label: upcoming.length ? `קרובים (${upcoming.length})` : 'קרובים',
+          },
+          {
+            value: 'past',
+            label: past.length ? `עברו (${past.length})` : 'עברו',
+          },
+        ]}
+        value={tab}
+        onChange={setTab}
+      />
+      {loadErrorState}
+      {error ? <Text style={ui.error}>{error}</Text> : null}
+      {list.length === 0 ? (
+        tab === 'upcoming' ? (
+          <EmptyState
+            title="אין שיעורים קרובים."
+            hint="בוחרים מורה, רואים מועדים פנויים וקובעים שיעור בכמה הקשות."
+            action={browseAction}
+          />
+        ) : (
+          <EmptyState
+            title="אין עדיין שיעורים קודמים."
+            hint="שיעורים שהסתיימו או בוטלו יופיעו כאן."
+            action={browseAction}
+          />
+        )
+      ) : null}
+      <View style={styles.list}>
+        {list.map((b, i) => (
+          <Enter key={`${tab}-${b.id}`} index={i}>
+            {tab === 'upcoming' ? renderUpcoming(b) : renderPast(b)}
+          </Enter>
+        ))}
       </View>
-    </ScrollView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  block: { gap: 6, marginTop: 4 },
+  next: {
+    minHeight: 72,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.onBrandFill,
+    borderWidth: 1,
+    borderColor: colors.onBrandBorder,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+  },
+  nextText: { flex: 1, gap: 2, alignItems: 'flex-start' },
+  nextLabel: {
+    ...type.small,
+    color: colors.onBrandMuted,
+    alignSelf: 'stretch',
+  },
+  nextWhen: {
+    ...type.label,
+    fontWeight: fonts.bold,
+    color: colors.onPrimary,
+    alignSelf: 'stretch',
+  },
+  nextChevron: { ...type.heading, color: colors.onBrandMuted },
+  skeletonNextLabel: { width: 80, height: 12 },
+  skeletonNextWhen: { width: 200, height: 18, marginTop: space.xs },
+  list: { gap: space.md },
+  panel: {
+    gap: space.sm,
+    padding: space.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+  },
+  panelTitle: { ...type.label, fontWeight: fonts.bold, color: colors.text },
+  start: { alignItems: 'flex-start', gap: space.sm },
 });

@@ -1,15 +1,21 @@
-import { Link, router, useFocusEffect } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 
-import { BookingCard } from '@/components/BookingCard';
+import { BookingCard, BookingCardSkeleton } from '@/components/BookingCard';
 import { Button } from '@/components/Button';
-import { Chip } from '@/components/Chip';
+import { Enter } from '@/components/Enter';
+import { LinkCard } from '@/components/LinkCard';
+import { PressableScale } from '@/components/PressableScale';
+import { ScreenShell } from '@/components/ScreenShell';
+import { Banner } from '@/components/Section';
+import { Segmented } from '@/components/Segmented';
 import { SignInPrompt } from '@/components/SignInPrompt';
+import { Skeleton, useShimmer } from '@/components/Skeleton';
 import { SlotPicker } from '@/components/SlotPicker';
 import { EmptyState, ErrorState, LoadingState } from '@/components/States';
 import { WeekCalendar } from '@/components/WeekCalendar';
-import { ui } from '@/components/theme';
+import { colors, radius, space, type, ui } from '@/components/theme';
 import { getCalendar, getTutor, listBookings, setBookingStatus, type Booking, type Calendar } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import {
@@ -41,10 +47,51 @@ async function fetchData(tutorId: string): Promise<Data> {
   return { tutor, bookings, calendar };
 }
 
+function Shell({ subtitle, children }: { subtitle?: string; children: ReactNode }) {
+  return (
+    <ScreenShell title="לוח מורה" subtitle={subtitle}>
+      {children}
+    </ScreenShell>
+  );
+}
+
+// Same footprint as the availability link, a pending card and the week grid.
+function DashboardSkeleton() {
+  const shimmer = useShimmer();
+  return (
+    <LoadingState label="טוענים את היומן">
+      <Skeleton shimmer={shimmer} style={styles.skeletonLink} />
+      <BookingCardSkeleton />
+      <Skeleton shimmer={shimmer} style={styles.skeletonWeek} />
+    </LoadingState>
+  );
+}
+
+// Heading above a list of lessons.
+function ListTitle({ children }: { children: string }) {
+  return (
+    <Text role="heading" aria-level={2} style={styles.listTitle}>
+      {children}
+    </Text>
+  );
+}
+
 export default function Dashboard() {
   const { session, loading } = useAuth();
-  if (loading) return null;
-  if (!session) return <SignInPrompt message="כדי לראות את לוח המורה יש להתחבר." />;
+  if (loading) {
+    return (
+      <Shell>
+        <DashboardSkeleton />
+      </Shell>
+    );
+  }
+  if (!session) {
+    return (
+      <Shell>
+        <SignInPrompt message="כדי לראות את לוח המורה יש להתחבר." />
+      </Shell>
+    );
+  }
   // Keyed by user so switching accounts drops the previous user's private data.
   return <TutorDashboard key={session.user.id} userId={session.user.id} />;
 }
@@ -84,25 +131,20 @@ function TutorDashboard({ userId }: { userId: string }) {
   );
 
   if (!data || !clock) {
-    return loadError ? (
-      <View style={ui.screen}>
-        <ErrorState message={loadError} />
-      </View>
-    ) : (
-      <LoadingState />
-    );
+    return <Shell>{loadError ? <ErrorState message={loadError} /> : <DashboardSkeleton />}</Shell>;
   }
   const { tutor, bookings, calendar } = data;
   const today = jerusalemDay(clock);
   const selectedDay = chosenDay ?? today;
   if (!tutor) {
     return (
-      <View style={ui.screen}>
-        <EmptyState title="עדיין אין לך פרופיל מורה." />
-        <Link href="/become-tutor" style={ui.link}>
-          הצטרפות כמורה
-        </Link>
-      </View>
+      <Shell>
+        <EmptyState
+          title="עדיין אין לך פרופיל מורה."
+          hint="ממלאים פרופיל, ואחרי אישור מנהל תלמידים יכולים לקבוע אצלך שיעורים."
+          action={{ title: 'הצטרפות כמורה', onPress: () => router.push('/become-tutor'), primary: true }}
+        />
+      </Shell>
     );
   }
 
@@ -150,7 +192,7 @@ function TutorDashboard({ userId }: { userId: string }) {
             />
           ) : null}
           {full && canTransition(b.status, 'cancelled') ? (
-            <Button title="ביטול" variant="danger" onPress={() => respond(b.id, 'cancelled')} disabled={busyId === b.id} />
+            <Button title="ביטול" variant="destructive" onPress={() => respond(b.id, 'cancelled')} disabled={busyId === b.id} />
           ) : null}
           {movable && lessonType ? (
             <Button
@@ -177,74 +219,105 @@ function TutorDashboard({ userId }: { userId: string }) {
     );
   };
 
-  return (
-    <ScrollView>
-      <View style={ui.screen}>
-        <Text style={ui.title}>לוח מורה</Text>
-        <Text style={ui.muted}>{STATUS_COPY[tutor.status]}</Text>
-        <Link href="/availability" style={ui.link}>
-          שעות פעילות, ימי חופש וסוגי שיעורים
-        </Link>
-        {loadError ? <ErrorState message={loadError} /> : null}
-        {error ? <Text style={ui.error}>{error}</Text> : null}
+  const step = view === 'week' ? 7 : 1;
 
-        {pending.length > 0 ? (
-          <>
-            <Text style={ui.heading}>ממתינות לאישור ({pending.length})</Text>
-            {pending.map((b) => (
-              <BookingCard key={b.id} booking={b} showTutor={false}>
+  return (
+    <Shell subtitle={STATUS_COPY[tutor.status]}>
+      <LinkCard
+        title="זמינות ויומן"
+        hint="שעות פעילות, ימי חופש וסוגי שיעורים"
+        onPress={() => router.push('/availability')}
+      />
+      {loadError ? <ErrorState message={loadError} /> : null}
+      {error ? <Banner tone="danger" message={error} /> : null}
+
+      {pending.length > 0 ? (
+        <View style={styles.list}>
+          <ListTitle>{`ממתינות לאישור (${pending.length})`}</ListTitle>
+          {pending.map((b, i) => (
+            <Enter key={b.id} index={i}>
+              <BookingCard booking={b} showTutor={false}>
                 {actions(b, false)}
               </BookingCard>
-            ))}
-          </>
-        ) : null}
-
-        <View style={styles.toolbar}>
-          <View style={ui.row}>
-            <Chip label="שבוע" selected={view === 'week'} onPress={() => setView('week')} />
-            <Chip label="יום" selected={view === 'day'} onPress={() => setView('day')} />
-          </View>
-          <View style={ui.row}>
-            <Button
-              title="הקודם"
-              variant="secondary"
-              onPress={() => setChosenDay(addDays(selectedDay, view === 'week' ? -7 : -1))}
-            />
-            <Button title="היום" variant="secondary" onPress={() => setChosenDay(today)} />
-            <Button
-              title="הבא"
-              variant="secondary"
-              onPress={() => setChosenDay(addDays(selectedDay, view === 'week' ? 7 : 1))}
-            />
-          </View>
+            </Enter>
+          ))}
         </View>
+      ) : null}
 
-        {view === 'week' ? (
-          <WeekCalendar
-            weekStart={weekStart}
-            today={today}
-            bookings={bookings}
-            onSelectDay={(day) => {
-              setChosenDay(day);
-              setView('day');
-            }}
-          />
-        ) : (
-          <>
-            <Text style={ui.heading}>{formatDayLabel(selectedDay)}</Text>
-            {dayBookings.length === 0 ? <EmptyState title="אין שיעורים ביום הזה." /> : null}
-            {dayBookings.map((b) => (
-              <BookingCard key={b.id} booking={b} showTutor={false}>
+      <View style={styles.toolbar}>
+        <Segmented
+          label="תצוגה"
+          size="compact"
+          options={[
+            { value: 'week', label: 'שבוע' },
+            { value: 'day', label: 'יום' },
+          ]}
+          value={view}
+          onChange={setView}
+        />
+        <View style={styles.pager}>
+          <PagerButton label="הקודם" onPress={() => setChosenDay(addDays(selectedDay, -step))} />
+          <PagerButton label="היום" onPress={() => setChosenDay(today)} />
+          <PagerButton label="הבא" onPress={() => setChosenDay(addDays(selectedDay, step))} />
+        </View>
+      </View>
+
+      {view === 'week' ? (
+        <WeekCalendar
+          weekStart={weekStart}
+          today={today}
+          bookings={bookings}
+          onSelectDay={(day) => {
+            setChosenDay(day);
+            setView('day');
+          }}
+        />
+      ) : (
+        <View style={styles.list}>
+          <ListTitle>{formatDayLabel(selectedDay)}</ListTitle>
+          {dayBookings.length === 0 ? <EmptyState title="אין שיעורים ביום הזה." /> : null}
+          {dayBookings.map((b, i) => (
+            <Enter key={b.id} index={i}>
+              <BookingCard booking={b} showTutor={false}>
                 {actions(b)}
               </BookingCard>
-            ))}
-          </>
-        )}
-      </View>
-    </ScrollView>
+            </Enter>
+          ))}
+        </View>
+      )}
+    </Shell>
+  );
+}
+
+function PagerButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <PressableScale accessibilityRole="button" onPress={onPress} style={styles.pagerButton}>
+      <Text style={styles.pagerLabel}>{label}</Text>
+    </PressableScale>
   );
 }
 
 const styles = StyleSheet.create({
-  toolbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+  list: { gap: space.md },
+  listTitle: { ...type.heading, color: colors.text },
+  toolbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: space.sm },
+  pager: {
+    flexDirection: 'row',
+    padding: 3,
+    gap: 2,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  pagerButton: {
+    minHeight: 38,
+    paddingHorizontal: space.md,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pagerLabel: { ...type.label, color: colors.primary },
+  skeletonLink: { height: 64, borderRadius: radius.xl },
+  skeletonWeek: { height: 360, borderRadius: radius.xl },
 });

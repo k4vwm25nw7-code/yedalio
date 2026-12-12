@@ -48,6 +48,18 @@ export const MUSIC_SUBJECTS = [
   'תאוריה מוזיקלית',
 ] as const;
 
+// Shown first when no domain is chosen; the rest wait behind "הצגת הכל".
+export const POPULAR_SUBJECTS = [
+  'מתמטיקה',
+  'אנגלית',
+  'לשון',
+  'פיזיקה',
+  'מדעי המחשב',
+  'גיטרה',
+  'פסנתר',
+  'שירה',
+] as const satisfies readonly ((typeof SUBJECTS)[number] | (typeof MUSIC_SUBJECTS)[number])[];
+
 export const DOMAINS = {
   academic: 'לימודים',
   music: 'מוזיקה',
@@ -157,12 +169,6 @@ export function tutorQueryFilters(f: TutorFilters): QueryFilter[] {
   if (f.mode) out.push({ column: f.mode, operator: 'eq', value: 'true' });
   if (f.maxPrice !== undefined) out.push({ column: 'price_ils', operator: 'lte', value: String(f.maxPrice) });
   return out;
-}
-
-// Prices are stored as PostgreSQL integers; round down for an inclusive cap.
-export function parseMaxPrice(input: string): number | undefined {
-  const n = Number(input);
-  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 2_147_483_647) : undefined;
 }
 
 // Returns a Hebrew error message, or null when the note is valid (it is optional).

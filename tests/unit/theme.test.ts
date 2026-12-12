@@ -2,7 +2,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { colors } from '../../src/components/theme.ts';
+import {
+  CARD_NAME_FONT_SIZE,
+  HERO_NAME_FONT_SIZE,
+} from '../../src/components/expand.ts';
+import { avatarGradients, colors, tutorCardNameFontSize, tutorHeroNameFontSize } from '../../src/components/theme.ts';
 
 // WCAG 2.x relative luminance and contrast ratio.
 function luminance(hex: string): number {
@@ -29,7 +33,7 @@ describe('theme contrast (WCAG AA, 4.5:1)', () => {
     }
   }
 
-  const fills = ['primary', 'brandDeep', 'success', 'warning', 'danger', 'info'] as const;
+  const fills = ['primary', 'brandDeep', 'brandMid', 'success', 'warning', 'danger', 'info'] as const;
   for (const name of fills) {
     it(`onPrimary on ${name}`, () => {
       const ratio = contrast(colors.onPrimary, colors[name]);
@@ -37,8 +41,22 @@ describe('theme contrast (WCAG AA, 4.5:1)', () => {
     });
   }
 
+  avatarGradients.forEach((stops, i) => {
+    for (const stop of stops) {
+      it(`monogram initials on avatar gradient ${i} stop ${stop}`, () => {
+        const ratio = contrast(colors.onPrimary, stop);
+        assert.ok(ratio >= AA, `white on ${stop}: ${ratio.toFixed(2)}`);
+      });
+    }
+  });
+
   it('background is white', () => {
     assert.equal(colors.background, '#FFFFFF');
     assert.equal(colors.onPrimary, '#FFFFFF');
+  });
+
+  it('tutor expand name font sizes match expand constants', () => {
+    assert.equal(tutorCardNameFontSize, CARD_NAME_FONT_SIZE);
+    assert.equal(tutorHeroNameFontSize, HERO_NAME_FONT_SIZE);
   });
 });

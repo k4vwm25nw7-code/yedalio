@@ -1,6 +1,6 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { getBusy } from '@/lib/api';
 import {
@@ -21,8 +21,10 @@ import {
 import { formatDayLabel, formatShortDay, formatTime } from '@/lib/format';
 import { useNow } from '@/lib/useNow';
 
+import { PressableScale } from './PressableScale';
+import { Skeleton, useShimmer } from './Skeleton';
 import { EmptyState, ErrorState, LoadingState } from './States';
-import { colors, fonts, radius, space, type, ui } from './theme';
+import { colors, fonts, radius, shadow, space, type, ui } from './theme';
 
 type Props = {
   tutorId: string;
@@ -37,6 +39,28 @@ type Props = {
 };
 
 type Loaded = { busy: BusyRange[]; range: TimeWindow };
+
+// Same footprint as the day strip and a row of slots.
+function SlotsSkeleton() {
+  const shimmer = useShimmer();
+  return (
+    <LoadingState label="טוענים מועדים פנויים">
+      <View style={styles.wrap}>
+        <View style={styles.strip}>
+          {[0, 1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} shimmer={shimmer} style={styles.skeletonDay} />
+          ))}
+        </View>
+        <Skeleton shimmer={shimmer} style={styles.skeletonCaption} />
+        <View style={styles.grid}>
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} shimmer={shimmer} style={styles.skeletonSlot} />
+          ))}
+        </View>
+      </View>
+    </LoadingState>
+  );
+}
 
 // Date strip for the booking horizon plus the free slots of the chosen day.
 // Busy ranges are refetched whenever the screen gains focus and whenever the
@@ -96,7 +120,7 @@ export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excl
   }, [loaded, now, excludeStart, lessonType.minutes, rules, timeOff, settings]);
 
   if (failed) return <ErrorState message="לא הצלחנו לטעון את המועדים הפנויים" />;
-  if (!loaded || !now) return <LoadingState />;
+  if (!loaded || !now) return <SlotsSkeleton />;
 
   const firstOpen = days.find((d) => d.slots.length > 0)?.day ?? null;
   if (!firstOpen) return <EmptyState title="אין כרגע מועדים פנויים." />;
@@ -109,7 +133,7 @@ export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excl
           const open = d.slots.length > 0;
           const selected = d.day === day.day;
           return (
-            <Pressable
+            <PressableScale
               key={d.day}
               accessibilityRole="button"
               accessibilityState={{ selected, disabled: !open }}
@@ -119,20 +143,20 @@ export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excl
               style={[styles.day, selected && styles.daySelected, !open && styles.dayClosed]}>
               <Text style={[styles.dayName, selected && styles.selectedText]}>{WEEKDAYS[weekdayOf(d.day)]}</Text>
               <Text style={[styles.dayDate, selected && styles.selectedText]}>{formatShortDay(d.day)}</Text>
-            </Pressable>
+            </PressableScale>
           );
         })}
       </ScrollView>
       <Text style={ui.muted}>{formatDayLabel(day.day)} · שעון ישראל</Text>
       <View style={styles.grid}>
         {day.slots.map((slot) => (
-          <Pressable
+          <PressableScale
             key={slot.toISOString()}
             accessibilityRole="button"
             onPress={() => onSelect(slot.toISOString())}
             style={styles.slot}>
             <Text style={styles.slotText}>{formatTime(slot)}</Text>
-          </Pressable>
+          </PressableScale>
         ))}
       </View>
     </View>
@@ -140,33 +164,34 @@ export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excl
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: 10 },
-  strip: { gap: space.sm },
+  wrap: { gap: space.md },
+  strip: { flexDirection: 'row', gap: space.sm },
   day: {
-    width: 56,
-    paddingVertical: space.sm,
-    borderRadius: radius.md,
+    width: 58,
+    paddingVertical: space.sm + 2,
+    borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
     alignItems: 'center',
     backgroundColor: colors.background,
   },
-  daySelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  daySelected: { backgroundColor: colors.primary, borderColor: colors.primary, boxShadow: shadow.raised },
   dayClosed: { opacity: 0.35 },
   dayName: { ...type.caption, fontSize: 13, color: colors.muted },
-  dayDate: { ...type.body, fontWeight: fonts.bold, color: colors.text },
+  dayDate: { ...type.body, fontWeight: fonts.bold, color: colors.text, fontVariant: ['tabular-nums'] },
   selectedText: { color: colors.onPrimary },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   slot: {
-    minWidth: 72,
-    minHeight: 40,
-    paddingHorizontal: 10,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.primary,
+    minWidth: 76,
+    minHeight: 44,
+    paddingHorizontal: space.md,
+    borderRadius: radius.pill,
     backgroundColor: colors.primaryTint,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  slotText: { ...type.body, fontSize: 15, fontWeight: fonts.bold, color: colors.primary },
+  slotText: { ...type.body, fontSize: 15, fontWeight: fonts.bold, color: colors.primary, fontVariant: ['tabular-nums'] },
+  skeletonDay: { width: 58, height: 60, borderRadius: radius.lg },
+  skeletonCaption: { width: 160, height: 12 },
+  skeletonSlot: { width: 76, height: 44, borderRadius: radius.pill },
 });

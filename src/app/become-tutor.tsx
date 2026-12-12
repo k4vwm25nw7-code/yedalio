@@ -1,11 +1,16 @@
-import { Link } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import { useEffect, useState, type ReactNode } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
+import { Enter } from '@/components/Enter';
 import { Field } from '@/components/Field';
+import { LinkCard } from '@/components/LinkCard';
+import { PressableScale } from '@/components/PressableScale';
+import { ScreenShell } from '@/components/ScreenShell';
+import { Banner, GroupLabel, Section } from '@/components/Section';
 import { SignInPrompt } from '@/components/SignInPrompt';
 import { ErrorState, LoadingState } from '@/components/States';
 import { colors, radius, space, type, ui } from '@/components/theme';
@@ -57,6 +62,8 @@ const EMPTY: Form = {
   whatsapp: '',
   whatsapp_same: true,
 };
+
+const STATUS_TONE = { pending: 'warning', approved: 'success', rejected: 'danger' } as const;
 
 const STATUS_COPY: Record<TutorStatus, string> = {
   pending: 'הפרופיל ממתין לאישור מנהל. עד לאישור הוא לא יוצג בחיפוש.',
@@ -111,7 +118,7 @@ function parseFields(f: Form): { values: Parsed } | { errors: FieldErrors } {
 
 function Checkbox({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
   return (
-    <Pressable
+    <PressableScale
       accessibilityRole="checkbox"
       accessibilityState={{ checked: value }}
       onPress={() => onChange(!value)}
@@ -120,12 +127,8 @@ function Checkbox({ label, value, onChange }: { label: string; value: boolean; o
         {value ? <Text style={styles.checkMark}>✓</Text> : null}
       </View>
       <Text style={ui.text}>{label}</Text>
-    </Pressable>
+    </PressableScale>
   );
-}
-
-function FieldError({ message }: { message?: string }) {
-  return message ? <Text style={ui.error}>{message}</Text> : null;
 }
 
 // Upload and removal save at once; they need an existing tutor profile
@@ -164,14 +167,16 @@ function PhotoPicker({ userId, name, photoUrl, onChange }: {
 
   return (
     <View style={styles.group}>
-      <Text style={styles.label}>תמונת פרופיל (לא חובה)</Text>
+      <GroupLabel>תמונת פרופיל (לא חובה)</GroupLabel>
       <View style={styles.photoRow}>
-        <Avatar name={name || '?'} uri={photoUrl} size={72} />
-        <Button title="החלפת תמונה" variant="secondary" onPress={replace} busy={busy} />
-        {photoUrl ? <Button title="הסרה" variant="ghost" onPress={remove} disabled={busy} /> : null}
+        <Avatar name={name || '?'} uri={photoUrl} size={80} />
+        <View style={styles.photoActions}>
+          <Button title="החלפת תמונה" variant="secondary" onPress={replace} busy={busy} />
+          {photoUrl ? <Button title="הסרה" variant="ghost" onPress={remove} disabled={busy} /> : null}
+        </View>
       </View>
       <Text style={ui.muted}>JPEG, PNG או WebP. התמונה נחתכת לריבוע ומוצגת לכולם.</Text>
-      <FieldError message={error ?? undefined} />
+      {error ? <Banner tone="danger" message={error} /> : null}
     </View>
   );
 }
@@ -189,7 +194,7 @@ function MultiSelect({
 }) {
   return (
     <View style={styles.group}>
-      <Text style={styles.label}>{label}</Text>
+      <GroupLabel>{label}</GroupLabel>
       <View style={ui.row}>
         {options.map((o) => (
           <Chip
@@ -204,10 +209,38 @@ function MultiSelect({
   );
 }
 
+// The title waits for the profile: it differs for new and existing tutors.
+function Shell({ status, footer, children }: {
+  status?: TutorStatus | null;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <ScreenShell
+      title={status === undefined ? undefined : status ? 'פרופיל המורה שלי' : 'הצטרפות כמורה'}
+      subtitle={status ? 'הפרטים שתלמידים רואים בחיפוש ובפרופיל' : 'מלמדים? מצטרפים בכמה דקות'}
+      footer={footer}>
+      {children}
+    </ScreenShell>
+  );
+}
+
 export default function BecomeTutor() {
   const { session, loading } = useAuth();
-  if (loading) return null;
-  if (!session) return <SignInPrompt message="כדי להצטרף כמורה יש להתחבר." />;
+  if (loading) {
+    return (
+      <Shell>
+        <LoadingState label="טוענים את הפרופיל" sections={3} />
+      </Shell>
+    );
+  }
+  if (!session) {
+    return (
+      <Shell status={null}>
+        <SignInPrompt message="כדי להצטרף כמורה יש להתחבר." />
+      </Shell>
+    );
+  }
   // Keyed by user so switching accounts drops the previous user's private data.
   return <TutorForm key={session.user.id} userId={session.user.id} />;
 }
@@ -256,12 +289,10 @@ function TutorForm({ userId }: { userId: string }) {
   }, [userId]);
 
   if (!form) {
-    return error ? (
-      <View style={ui.screen}>
-        <ErrorState message={error} />
-      </View>
-    ) : (
-      <LoadingState />
+    return (
+      <Shell status={error ? null : undefined}>
+        {error ? <ErrorState message={error} /> : <LoadingState label="טוענים את הפרופיל" sections={3} />}
+      </Shell>
     );
   }
 
@@ -317,126 +348,138 @@ function TutorForm({ userId }: { userId: string }) {
   }
 
   return (
-    <ScrollView>
-      <View style={ui.screen}>
-        <Text style={ui.title}>{status ? 'פרופיל המורה שלי' : 'הצטרפות כמורה'}</Text>
-        {status ? (
-          <Text style={[styles.status, status === 'approved' ? styles.approved : styles.pending]}>
-            {STATUS_COPY[status]}
-          </Text>
-        ) : (
-          <Text style={ui.muted}>כל מורה נבדק ומאושר ידנית לפני שהפרופיל מוצג באתר.</Text>
-        )}
-        {status ? (
-          <Link href="/availability" style={ui.link}>
-            שעות פעילות, סוגי שיעורים ומחירים
-          </Link>
-        ) : (
-          <Text style={ui.muted}>אחרי השמירה מגדירים שעות פעילות, סוגי שיעורים ומחירים.</Text>
-        )}
-        <Field label="שם לתצוגה" value={form.display_name} onChangeText={update('display_name')} maxLength={80} />
-        {status ? (
-          <PhotoPicker userId={userId} name={form.display_name} photoUrl={photoUrl} onChange={setPhotoUrl} />
-        ) : (
-          <Text style={ui.muted}>אחרי השמירה אפשר להוסיף תמונת פרופיל.</Text>
-        )}
-        <Field label="קצת עליי" value={form.bio} onChangeText={update('bio')} multiline maxLength={2000} />
-        <MultiSelect
-          label="מקצועות"
-          options={SUBJECTS}
-          value={valuesIn(form.subjects, SUBJECTS)}
-          onChange={(next) => update('subjects')(replaceGroup(form.subjects, SUBJECTS, next))}
-        />
-        <MultiSelect
-          label="שלבים"
-          options={LEVELS}
-          value={valuesIn(form.levels, LEVELS)}
-          onChange={(next) => update('levels')(replaceGroup(form.levels, LEVELS, next))}
-        />
-        <MultiSelect
-          label="כלי נגינה"
-          options={MUSIC_SUBJECTS}
-          value={valuesIn(form.subjects, MUSIC_SUBJECTS)}
-          onChange={(next) => update('subjects')(replaceGroup(form.subjects, MUSIC_SUBJECTS, next))}
-        />
-        <MultiSelect
-          label="רמות נגינה"
-          options={MUSIC_LEVELS}
-          value={valuesIn(form.levels, MUSIC_LEVELS)}
-          onChange={(next) => update('levels')(replaceGroup(form.levels, MUSIC_LEVELS, next))}
-        />
-        <MultiSelect label="אזורים" options={REGIONS} value={form.regions} onChange={update('regions')} />
-        <View style={styles.group}>
-          <Text style={styles.label}>אופן הלימוד</Text>
-          <View style={ui.row}>
-            <Chip label="אונליין" selected={form.online} onPress={() => update('online')(!form.online)} />
-            <Chip label="פרונטלי" selected={form.in_person} onPress={() => update('in_person')(!form.in_person)} />
+    <Shell
+      status={status}
+      footer={<Button title={status ? 'שמירה' : 'שליחה לאישור'} onPress={submit} busy={busy} block />}>
+      {status ? (
+        <>
+          <Banner tone={STATUS_TONE[status]} message={STATUS_COPY[status]} />
+          <LinkCard
+            title="זמינות ויומן"
+            hint="שעות פעילות, סוגי שיעורים ומחירים"
+            onPress={() => router.push('/availability')}
+          />
+        </>
+      ) : (
+        <Banner tone="info" message="כל מורה נבדק ומאושר ידנית לפני שהפרופיל מוצג באתר." />
+      )}
+      <Enter>
+        <Section
+          title="עליך"
+          hint={status ? undefined : 'אחרי השמירה מגדירים שעות פעילות, סוגי שיעורים ומחירים.'}>
+          <Field label="שם לתצוגה" value={form.display_name} onChangeText={update('display_name')} maxLength={80} />
+          {status ? (
+            <PhotoPicker userId={userId} name={form.display_name} photoUrl={photoUrl} onChange={setPhotoUrl} />
+          ) : (
+            <Text style={ui.muted}>אחרי השמירה אפשר להוסיף תמונת פרופיל.</Text>
+          )}
+          <Field label="קצת עליי" value={form.bio} onChangeText={update('bio')} multiline maxLength={2000} />
+        </Section>
+      </Enter>
+      <Enter index={1}>
+        <Section title="מה מלמדים" hint="אפשר לבחור גם מקצועות וגם כלי נגינה.">
+          <MultiSelect
+            label="מקצועות"
+            options={SUBJECTS}
+            value={valuesIn(form.subjects, SUBJECTS)}
+            onChange={(next) => update('subjects')(replaceGroup(form.subjects, SUBJECTS, next))}
+          />
+          <MultiSelect
+            label="שלבים"
+            options={LEVELS}
+            value={valuesIn(form.levels, LEVELS)}
+            onChange={(next) => update('levels')(replaceGroup(form.levels, LEVELS, next))}
+          />
+          <MultiSelect
+            label="כלי נגינה"
+            options={MUSIC_SUBJECTS}
+            value={valuesIn(form.subjects, MUSIC_SUBJECTS)}
+            onChange={(next) => update('subjects')(replaceGroup(form.subjects, MUSIC_SUBJECTS, next))}
+          />
+          <MultiSelect
+            label="רמות נגינה"
+            options={MUSIC_LEVELS}
+            value={valuesIn(form.levels, MUSIC_LEVELS)}
+            onChange={(next) => update('levels')(replaceGroup(form.levels, MUSIC_LEVELS, next))}
+          />
+        </Section>
+      </Enter>
+      <Enter index={2}>
+        <Section title="איפה ואיך">
+          <MultiSelect label="אזורים" options={REGIONS} value={form.regions} onChange={update('regions')} />
+          <View style={styles.group}>
+            <GroupLabel>אופן הלימוד</GroupLabel>
+            <View style={ui.row}>
+              <Chip label="אונליין" selected={form.online} onPress={() => update('online')(!form.online)} />
+              <Chip label="פרונטלי" selected={form.in_person} onPress={() => update('in_person')(!form.in_person)} />
+            </View>
           </View>
-        </View>
-        <Text style={ui.heading}>פרטי קשר (מוצגים לכולם)</Text>
-        <Text style={ui.muted}>לא חובה. מוצגים בעמוד הפרופיל שלך לאחר אישורו.</Text>
-        <Field
-          label="טלפון נייד"
-          value={form.phone}
-          onChangeText={update('phone')}
-          inputMode="tel"
-          placeholder="050-1234567"
-          style={styles.ltr}
-        />
-        <FieldError message={fieldErrors.phone} />
-        <Checkbox label="זה גם מספר הוואטסאפ שלי" value={form.whatsapp_same} onChange={update('whatsapp_same')} />
-        {form.whatsapp_same ? null : (
-          <>
+        </Section>
+      </Enter>
+      <Enter index={3}>
+        <Section title="פרטי קשר (מוצגים לכולם)" hint="לא חובה. מוצגים בעמוד הפרופיל שלך לאחר אישורו.">
+          <Field
+            label="טלפון נייד"
+            value={form.phone}
+            onChangeText={update('phone')}
+            inputMode="tel"
+            placeholder="050-1234567"
+            error={fieldErrors.phone}
+            style={styles.ltr}
+          />
+          <Checkbox label="זה גם מספר הוואטסאפ שלי" value={form.whatsapp_same} onChange={update('whatsapp_same')} />
+          {form.whatsapp_same ? null : (
             <Field
               label="וואטסאפ"
               value={form.whatsapp}
               onChangeText={update('whatsapp')}
               inputMode="tel"
               placeholder="050-1234567"
+              error={fieldErrors.whatsapp}
               style={styles.ltr}
             />
-            <FieldError message={fieldErrors.whatsapp} />
-          </>
-        )}
-        <Field
-          label="מייל"
-          value={form.email}
-          onChangeText={update('email')}
-          inputMode="email"
-          autoCapitalize="none"
-          style={styles.ltr}
-        />
-        <FieldError message={fieldErrors.email} />
-        <Text style={ui.heading}>פרטים פרטיים</Text>
-        <Text style={ui.muted}>יוצגו רק לתלמיד/ה שבקשתו/ה אושרה על ידך.</Text>
-        <Field
-          label="קישור תשלום PayBox או Bit"
-          value={form.payment_url}
-          onChangeText={update('payment_url')}
-          autoCapitalize="none"
-          inputMode="url"
-          placeholder="https://"
-          style={styles.ltr}
-        />
-        <FieldError message={fieldErrors.payment_url} />
-        {error ? <Text style={ui.error}>{error}</Text> : null}
-        {saved ? <Text style={ui.success}>נשמר.</Text> : null}
-        <Button title={status ? 'שמירה' : 'שליחה לאישור'} onPress={submit} busy={busy} />
-      </View>
-    </ScrollView>
+          )}
+          <Field
+            label="מייל"
+            value={form.email}
+            onChangeText={update('email')}
+            inputMode="email"
+            autoCapitalize="none"
+            error={fieldErrors.email}
+            style={styles.ltr}
+          />
+        </Section>
+      </Enter>
+      <Enter index={4}>
+        <Section title="פרטים פרטיים" hint="יוצגו רק לתלמיד/ה שבקשתו/ה אושרה על ידך.">
+          <Field
+            label="קישור תשלום PayBox או Bit"
+            value={form.payment_url}
+            onChangeText={update('payment_url')}
+            autoCapitalize="none"
+            inputMode="url"
+            placeholder="https://"
+            error={fieldErrors.payment_url}
+            style={styles.ltr}
+          />
+        </Section>
+      </Enter>
+      {error ? <Banner tone="danger" message={error} /> : null}
+      {saved ? <Banner tone="success" message="נשמר." /> : null}
+    </Shell>
   );
 }
 
 const styles = StyleSheet.create({
-  group: { gap: 6 },
-  label: { ...type.label, color: colors.text },
+  group: { gap: space.sm },
   ltr: { textAlign: 'left' },
-  photoRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.md },
-  checkRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44 },
+  photoRow: { flexDirection: 'row', alignItems: 'center', gap: space.lg },
+  photoActions: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  checkRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, alignSelf: 'flex-start' },
   checkBox: {
-    width: 22,
-    height: 22,
-    borderRadius: radius.sm / 2,
+    width: 24,
+    height: 24,
+    borderRadius: radius.sm - 2,
     borderWidth: 2,
     borderColor: colors.border,
     alignItems: 'center',
@@ -444,7 +487,4 @@ const styles = StyleSheet.create({
   },
   checkBoxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
   checkMark: { ...type.label, color: colors.onPrimary },
-  status: { ...type.body, fontSize: 15, padding: 12, borderRadius: radius.md, overflow: 'hidden' },
-  pending: { backgroundColor: colors.warningTint, color: colors.warning },
-  approved: { backgroundColor: colors.successTint, color: colors.success },
 });

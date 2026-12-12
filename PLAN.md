@@ -1,37 +1,28 @@
-# Music teachers category (plan)
+# Calm filters + premium "השיעורים שלי" (plan)
 
-## 1. Goal / non-goals
-**Goal:** Tutors can teach music next to academic subjects. Music is a second *domain*: 10 instruments as subjects and 3 music levels. Students can filter browse by domain (all / academic / music) and by instrument. A tutor may mix domains (e.g. math + guitar).
-**Non-goals:** no new tables or columns (domain is derived from `subjects`), no per-instrument pricing, no changes to booking/calendar/contact/photo code, no new dependency, no redesign (a parallel design branch exists: keep UI diffs small and local).
+**Goal:** browse filters become calm and progressive (Airbnb pill + stepped sheet, Wolt-style smart chips, Baymard applied-filter chips and live count); my-bookings becomes a premium, easy-to-reach screen.
+**Non-goals:** schema, RLS, migrations, seed, new dependencies, new queries (only `photo_url` is added to the existing bookings select), other screens' layouts.
 
-## 2. Acceptance criteria
-1. `domain.ts` (stays import-free) adds `MUSIC_SUBJECTS` = גיטרה, פסנתר, שירה, תופים, כינור, גיטרה בס, יוקולילי, סקסופון, חליל, תאוריה מוזיקלית; `MUSIC_LEVELS` = מתחילים, ממשיכים, מתקדמים; `DOMAINS` (academic: "לימודים", music: "מוזיקה"); type `Domain`. Existing `SUBJECTS` and `LEVELS` stay academic only.
-2. Pure helpers in `domain.ts`: `subjectsOf(domain)`, `levelsOf(domain)`, `tutorDomains(subjects)`, and `subjectLevelError(subjects, levels)` returning a Hebrew message or null. Rules: at least one subject; every subject and level is from the known vocabulary; each domain that has a selected subject needs at least one level of that domain; a selected level whose domain has no selected subject is an error.
-3. `TutorFilters` gets `domain?`. `tutorQueryFilters` maps domain to a PostgREST overlap filter on `subjects` with the domain's subject list (`ov`; add `'ov'` to `QueryFilter.operator`, make sure `api.ts` still type-checks and the array literal is quoted with `pgArrayLiteral`). A mixed tutor shows under both domains.
-4. Migration `0009_subject_level_vocabulary.sql`: check constraints `tutors_subjects_check` (`subjects <@ array[all 25 subjects]`) and `tutors_levels_check` (`levels <@ array[all 7 levels]`), added `not valid`-free (no existing row may violate: run a read-only pre-check through the Management API first and report the count; expected 0 — the 9 demo tutors only use academic values). RLS, grants and policies are untouched. A unit test parses the migration file and asserts its literals equal `SUBJECTS + MUSIC_SUBJECTS` and `LEVELS + MUSIC_LEVELS` (so SQL and domain.ts cannot drift).
-5. Browse (`index.tsx`): new chip row "תחום" (הכל / לימודים / מוזיקה) before the others. The subject chips ("מקצוע") show the selected domain's subjects (all of both when none); the level chips ("שלב") likewise. Picking a domain clears a selected subject or level that is outside it. TutorCard and tutor.tsx need no change except label wording if needed ("מקצועות"/"שלבים" stay).
-6. Edit form (`become-tutor.tsx`): keep "מקצועות" and "שלבים" for academic, and add two `MultiSelect` groups "כלי נגינה" and "רמות נגינה". Save is blocked with `subjectLevelError`'s message. Editing an existing tutor loads music values into the right groups.
-7. Seed: 4 new fake music demo tutors (e.g. a guitar+ukulele teacher, a piano+music theory teacher, a drums+bass teacher, a voice+violin teacher), names with the existing "(דמו)" suffix, fake contacts in the existing `+97250000000n` / `demo-tutor-n@example.com` pattern, regions, lesson types and weekly hours like the others, no real people. `npm run seed` is idempotent; the second run changes nothing.
-8. RLS tests (`tests/rls/rls.test.mjs`): a tutor can insert/update subjects and levels with music values; an unknown subject or level, or a music value mixed with garbage, is rejected with 23514; anon filtering with `subjects=ov.{...}` returns the music demo tutors and not the academic ones; a pending music tutor stays invisible to anon; another user cannot change a tutor's subjects (RLS unchanged). Throwaway users are cleaned in `after()`.
-9. Unit tests: vocabulary sizes (10 instruments, 3 music levels), `tutorDomains`, `subjectLevelError` (all branches), domain filter output (music, academic, combined with others), migration/vocabulary parity.
-10. Screenshots (390x844 via `scripts/screenshots.mjs`): browse with the "תחום" row and music selected showing music cards, and the edit form showing the instrument groups. Add targets/fixtures only as needed; fixtures contain the music demos.
-11. AGENTS.md (domain section, one line about vocabulary constraint) and README updated.
+## Acceptance criteria
+1. Browse hero has one summary pill (bold "what" line + "where · when" line, e.g. "כל המקצועות" / "כל הארץ · מתי שנוח") that opens the filter sheet, and a round filter button with an applied-filter count badge next to it.
+2. Under the hero, one horizontally scrolling row: a domain segmented control (הכל / לימודים / מוזיקה) and at most 4 quick chips (a day chip "היום" + 3 subjects of the chosen domain; a selected subject outside those is shown first). The old multi-row chip walls are gone.
+3. Applied filters that are not visible in that row (region, level, mode, price) show as small removable chips, plus "ניקוי הכל" when 2+ filters are applied.
+4. Filter sheet is an accordion: תחום, מקצוע/כלי, שלב/רמה, אזור, אופן הלימוד, מתי, מחיר. One section is open at a time; each collapsed row shows its current value.
+5. Subjects and levels show only the chosen domain's vocabulary; with no domain they are grouped under "לימודים" / "מוזיקה". Region is a compact 2-column list with "כל הארץ" first; mode and price are segmented controls (price: ללא הגבלה / עד ₪100 / ₪150 / ₪200); מתי is a 7-day strip in the SlotPicker style.
+6. Sheet footer: a "ניקוי" text button (one tap clears all) and a primary "הצגת N מורים" with the live count from the same debounced fetch, with a small spinner while counting.
+7. Query semantics are unchanged: same `TutorFilters`, `tutorQueryFilters`, `availableOn`, 250 ms debounce, abort and latest-result tagging, and main's domain rule (changing domain clears a subject or level outside it). Music works end to end. `parseMaxPrice` is removed once nothing uses it.
+8. My-bookings: hero title area, segmented "קרובים / עברו" (upcoming by default; past includes ended, cancelled and declined), lesson cards with a big date block, time (`formatTimeRange`, Israel time), tutor Avatar and name, lesson type and a status chip coloured from theme tokens.
+9. Tapping a card expands it inline (fade-in, reduce motion respected) to show the existing actions: cancel and reschedule within the window, payment link + contact when confirmed, review when allowed. No rule or action is lost.
+10. Skeleton loading (role progressbar), a friendly empty state per tab with a CTA to browse tutors, and the existing sign-in prompt.
+11. Reachable: "השיעורים שלי" stays in NavMenu, and browse shows a calendar icon button in the top bar for signed-in users. Dashboard and admin reuse the same BookingCard (no new queries).
+12. Colours only from theme.ts, no new dependency, no dead or commented-out code, RTL correct. `scripts/screenshots.mjs` is updated so it still runs: browse labels, my-bookings with fixture data, empty and loading.
+13. `npx tsc --noEmit`, `npm test`, `npx expo lint` and `npm run build:web` pass.
 
-## 3. Files
-**New:** `supabase/migrations/0009_subject_level_vocabulary.sql`.
-**Changed:** `src/lib/domain.ts`, `src/lib/api.ts` (only if the filter type needs it), `src/app/index.tsx`, `src/app/become-tutor.tsx`, `scripts/seed-demo.mjs`, `scripts/screenshots.mjs`, `tests/unit/domain.test.ts`, `tests/rls/rls.test.mjs`, `AGENTS.md`, `README.md`. Touch nothing else.
+## Files
+New: `src/components/Segmented.tsx`, `src/components/FilterSheet.tsx`. Changed: `src/app/index.tsx`, `src/app/my-bookings.tsx`, `src/components/BookingCard.tsx`, `src/lib/api.ts` (bookings select), `src/lib/domain.ts` + its test (drop `parseMaxPrice`), `scripts/screenshots.mjs`.
 
-## 4. Verification
+## Verify
 ```bash
-npx tsc --noEmit && npx expo lint && npm test
-# pre-check (read-only): count tutors with subjects/levels outside the vocabulary
-export SUPABASE_ACCESS_TOKEN=$(cat ~/.config/supabase-coach/access-token)
-npm run db:apply && npm run db:apply   # second: nothing to apply
-npm run seed && npm run seed
-npm run test:rls
-npm run build:web && npm run check-secrets && bash scripts/check-secrets.sh --self-test
+npx tsc --noEmit && npm test && npx expo lint && npm run build:web
+rg -n "#[0-9A-Fa-f]{6}|rgba\(" src/app src/components   # only theme.ts
 ```
-
-## 5. Risks
-1. The constraint rejects any future vocabulary addition until a new migration; accepted (same as AGENTS.md rule for new migrations).
-2. A mixed-domain tutor sees both level groups; `subjectLevelError` keeps them consistent.

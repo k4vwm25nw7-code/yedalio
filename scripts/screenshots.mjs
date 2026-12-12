@@ -1,5 +1,5 @@
-// Captures 390x844 @2x screenshots of the main screens (plus my-bookings in
-// its empty and loading states) with headless Chrome over raw CDP (Node's
+// Captures 390x844 @2x screenshots of the main screens (plus my-bookings with
+// lessons, empty and loading) with headless Chrome over raw CDP (Node's
 // built-in WebSocket). Signed-in screens use fixture
 // users: unsigned local sessions, injected only into trusted origins, that the
 // live API would reject. Browser REST and RPC calls (role lookups included) are
@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-import { addDays, computeSlots, jerusalemDay, MUSIC_SUBJECTS, weekdayOf, WEEKDAYS, zonedToUtc } from '../src/lib/domain.ts';
+import { addDays, computeSlots, jerusalemDay, MUSIC_SUBJECTS, weekdayOf, zonedToUtc } from '../src/lib/domain.ts';
 
 import { anonClient, SUPABASE_URL } from './lib/supabase-admin.mjs';
 
@@ -262,15 +262,6 @@ async function tap(cdp, text) {
   }
 }
 
-async function scrollTo(cdp, text) {
-  const found = await cdp.eval(`(() => {
-    const el = [...document.querySelectorAll('body *')].find((e) => e.textContent.trim() === ${JSON.stringify(text)} && e.children.length === 0);
-    el?.scrollIntoView({ block: 'start' });
-    return !!el;
-  })()`);
-  if (!found) throw new Error(`Nothing to scroll to: ${text}`);
-}
-
 const VIEWPORT = { width: 390, height: 844, deviceScaleFactor: 2, mobile: true };
 
 // Grows the viewport to the page's full height (header plus the whole
@@ -378,7 +369,7 @@ const REVIEWS = [
 ];
 
 // Everything the browser may ask for. Times are relative to now, in Israel time.
-function buildFixtures(demos, demoCalendar, { tutor }) {
+function buildFixtures(demos, demoCalendar, { tutor, learner }) {
   const now = new Date();
   const today = jerusalemDay(now);
   // On Friday and Saturday the rest of the week is past, so the lessons go in
@@ -412,7 +403,25 @@ function buildFixtures(demos, demoCalendar, { tutor }) {
       status: start > now && i % 3 === 1 ? 'pending' : 'confirmed',
       created_at: now.toISOString(),
       cancel_window_hours: SETTINGS.cancel_window_hours,
-      tutors: { display_name: FIXTURE_TUTOR_NAME, ...FIXTURE_CONTACT },
+      tutors: { display_name: FIXTURE_TUTOR_NAME, photo_url: avatarUrl(tutor.id), ...FIXTURE_CONTACT },
+      lesson_types: { name: lt.name },
+    };
+  });
+  // The my-bookings student: two upcoming lessons (confirmed first, so it can
+  // be expanded by its status) and two past ones (one reviewable, one cancelled).
+  const lessons = [[1, '17:00', 1, 'confirmed'], [3, '18:00', 0, 'pending'], [-6, '16:00', 1, 'confirmed'], [-2, '19:30', 2, 'cancelled']];
+  const studentBookings = lessons.map(([offset, time, type, status], i) => {
+    const start = zonedToUtc(addDays(today, offset), hm(time));
+    const lt = lessonTypes[type];
+    return {
+      ...bookings[0],
+      id: fixtureId(600 + i),
+      student_id: learner.id,
+      lesson_type_id: lt.id,
+      starts_at: start.toISOString(),
+      ends_at: new Date(start.getTime() + lt.minutes * 60_000).toISOString(),
+      note: '',
+      status,
       lesson_types: { name: lt.name },
     };
   });
@@ -453,6 +462,7 @@ function buildFixtures(demos, demoCalendar, { tutor }) {
     },
     reviews: REVIEWS.map((r, i) => ({ id: fixtureId(500 + i), ...r, created_at: new Date(now - (i + 1) * 9 * 86_400_000).toISOString() })),
     bookings,
+    studentBookings,
     busy,
     bookStart: bookable[0].toISOString(),
     bookType: firstType,
@@ -529,7 +539,7 @@ async function releaseHeld(cdp) {
 }
 
 async function serveFixtures(cdp, demos, fx, users) {
-  const { tutor, waiting } = users;
+  const { tutor, waiting, learner } = users;
   const roles = new Map(Object.values(users).map((u) => [`eq.${u.id}`, u.role]));
   const cors = [
     { name: 'Access-Control-Allow-Origin', value: ORIGIN },
@@ -589,12 +599,15 @@ async function serveFixtures(cdp, demos, fx, users) {
       }
       // getMyRole asks for a single object, not an array.
       if (table === 'profiles' && roles.has(id) && params.get('select') === 'role') rows = { role: roles.get(id) };
+      // Single tutor (eq.) or the confirmed tutors of a student (in.(...)).
       if (table === 'tutor_private' && tutorFilter) {
-        rows = tutorFilter === tutor.id ? [{ tutor_id: tutor.id, payment_url: 'https://payboxapp.com/screenshot' }] : [];
+        rows = tutorFilter.includes(tutor.id) ? [{ tutor_id: tutor.id, payment_url: 'https://payboxapp.com/screenshot' }] : [];
       }
       if (table === 'reviews' && tutorFilter) rows = tutorFilter === fx.demo.id ? fx.reviews : [];
       if (table === 'bookings') {
-        rows = offset === 0 && (!tutorFilter || tutorFilter === tutor.id) && !params.get('student_id') ? fx.bookings : [];
+        const student = params.get('student_id');
+        if (student === `eq.${learner.id}`) rows = offset === 0 ? fx.studentBookings : [];
+        else rows = offset === 0 && (!tutorFilter || tutorFilter === tutor.id) && !student ? fx.bookings : [];
       }
     }
     if (request.method === 'POST') {
@@ -687,29 +700,27 @@ try {
     tutor: fixtureUser(902, 'tutor'),
     adm: fixtureUser(903, 'admin'),
     waiting: fixtureUser(904, 'student'),
+    learner: fixtureUser(905, 'student'),
   };
-  const { adm, student, tutor, waiting } = users;
+  const { adm, student, tutor, waiting, learner } = users;
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
   await cdp.send('Emulation.setDeviceMetricsOverride', VIEWPORT);
 
   const fx = buildFixtures(demos, demoCalendar, users);
   await serveFixtures(cdp, demos, fx, users);
-  // The chip label as rendered by the browse screen.
+  // The date as the filter sheet's day strip shows it.
   const [, searchMonth, searchDate] = fx.searchDay.split('-').map(Number);
-  const searchLabel =
-    fx.searchDay === addDays(fx.today, 1)
-      ? `מחר ${searchDate}/${searchMonth}`
-      : `יום ${WEEKDAYS[weekdayOf(fx.searchDay)]} ${searchDate}/${searchMonth}`;
+  const searchLabel = `${searchDate}/${searchMonth}`;
   const [, weekEndMonth, weekEndDate] = addDays(fx.weekStart, 6).split('-').map(Number);
   const weekEndLabel = `${weekEndDate}/${weekEndMonth}`;
   const musicDemos = demos.filter((row) => row.subjects.some((s) => MUSIC_SUBJECTS.includes(s)));
   const academicDemo = demos.find((row) => !musicDemos.includes(row));
   if (musicDemos.length === 0 || !academicDemo) throw new Error('Expected academic and music demo tutors; run npm run seed');
-  await shoot(cdp, '1-browse', { path: '', waitFor: [`נמצאו ${demos.length} מורים`, 'תחום', ...demos.map((row) => row.display_name)] });
+  await shoot(cdp, '1-browse', { path: '', waitFor: [`נמצאו ${demos.length} מורים`, 'כל המקצועות', 'מתי שנוח', ...demos.map((row) => row.display_name)] });
   await shoot(cdp, 'v4-browse-music', {
     path: '',
-    waitFor: ['תחום', 'מוזיקה', `נמצאו ${demos.length} מורים`],
+    waitFor: ['כל המקצועות', 'מוזיקה', `נמצאו ${demos.length} מורים`],
     before: async () => {
       await tap(cdp, 'מוזיקה');
       await waitForText(cdp, [`נמצאו ${musicDemos.length} מורים`, ...musicDemos.map((row) => row.display_name)]);
@@ -724,8 +735,10 @@ try {
   });
   await shoot(cdp, 'v2-tutor-slots', {
     path: `tutor?id=${demo.id}`,
-    waitFor: [demo.display_name, 'בחירת מועד', 'שעון ישראל'],
-    before: () => scrollTo(cdp, 'בחירת מועד'),
+    waitFor: [demo.display_name, 'הזמנת שיעור'],
+    // The slots live in the booking sheet behind the sticky CTA.
+    before: () => tap(cdp, 'הזמנת שיעור'),
+    waitAfter: ['בחירת מועד', 'שעון ישראל'],
   });
   await shoot(cdp, 'v2-booking-confirm', {
     path: `book?type=${fx.bookType.id}&start=${encodeURIComponent(fx.bookStart)}`,
@@ -748,14 +761,20 @@ try {
     session: tutor.session,
     waitFor: ['שעות פעילות שבועיות', '16:00–19:00', 'שיעור כפול', 'כללי הזמנה'],
   });
+  // The filter sheet with its day strip open and the live count on the button.
   await shoot(cdp, 'v2-search-date', {
     path: '',
-    waitFor: [`נמצאו ${demos.length} מורים`, searchLabel],
+    waitFor: [`נמצאו ${demos.length} מורים`, 'כל המקצועות'],
     before: async () => {
+      await tap(cdp, 'כל המקצועות');
+      await waitForText(cdp, ['אופן הלימוד', 'מחיר לשיעור', `הצגת ${demos.length} מורים`]);
+      // Let the sheet finish rising so taps land where they were measured.
+      await sleep(800, undefined, { signal });
+      await tap(cdp, 'מתי');
+      await waitForText(cdp, [searchLabel]);
       await tap(cdp, searchLabel);
-      await scrollTo(cdp, 'פנוי בתאריך');
     },
-    waitAfter: [`נמצאו ${fx.availableOnSearchDay.length} מורים`],
+    waitAfter: [`הצגת ${fx.availableOnSearchDay.length} מורים`],
   });
   await shoot(cdp, 'v3-tutor-edit', {
     path: 'become-tutor',
@@ -768,11 +787,19 @@ try {
     session: adm.session,
     waitFor: ['מורים ממתינים לאישור', PENDING_NAME, FIXTURE_NOTE],
   });
+  // Upcoming lessons, the confirmed one expanded with payment and contact.
+  await shoot(cdp, 'v5-my-bookings', {
+    path: 'my-bookings',
+    session: learner.session,
+    waitFor: ['השיעורים שלי', 'השיעור הבא', 'קרובים (2)', 'עברו (2)', FIXTURE_TUTOR_NAME],
+    before: () => tap(cdp, 'מאושר'),
+    waitAfter: ['לתשלום ב-PayBox / Bit', 'ביטול השיעור', 'העברה למועד אחר'],
+  });
   // The fixture student has no bookings (only the tutor's list has rows).
   await shoot(cdp, 'states-empty', {
     path: 'my-bookings',
     session: student.session,
-    waitFor: ['השיעורים שלי', 'אין שיעורים קרובים.', 'אין עדיין שיעורים קודמים.'],
+    waitFor: ['השיעורים שלי', 'אין שיעורים קרובים.', 'מציאת מורה'],
   });
   // Captured while the bookings request is still paused, then released.
   const bookingsHeld = new Promise((resolve) => (onHeld = resolve));

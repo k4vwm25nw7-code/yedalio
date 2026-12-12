@@ -37,7 +37,7 @@ export type Booking = {
   // The tutor's cancel window when the booking was made; readable even when
   // the tutor is unlisted and `tutors` is null.
   cancel_window_hours: number;
-  tutors: ({ display_name: string } & TutorContact) | null;
+  tutors: ({ display_name: string; photo_url: string | null } & TutorContact) | null;
   lesson_types: { name: string } | null;
 };
 
@@ -50,7 +50,7 @@ const TUTOR_COLUMNS =
   'phone, email, whatsapp, buffer_min, horizon_days, min_notice_hours, cancel_window_hours, auto_confirm';
 const BOOKING_COLUMNS =
   'id, student_id, tutor_id, lesson_type_id, starts_at, ends_at, note, status, created_at, cancel_window_hours, ' +
-  'tutors(display_name, phone, email, whatsapp), lesson_types(name)';
+  'tutors(display_name, photo_url, phone, email, whatsapp), lesson_types(name)';
 
 function check<T>({ data, error }: { data: T | null; error: { message: string } | null }): T {
   if (error) throw new Error(error.message);
