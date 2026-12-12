@@ -219,7 +219,9 @@ function StudentBookings({ userId }: { userId: string }) {
           const windowHours = b.tutors?.cancel_window_hours ?? 0;
           const changeable = canStudentCancel(b.starts_at, windowHours, now);
           const contact = b.status === 'confirmed' ? contacts[b.tutor_id] : undefined;
-          const lessonType = moving?.booking.id === b.id ? moving.calendar.lessonTypes.find((t) => t.id === b.lesson_type_id) : undefined;
+          // The picker shows only while the booking can still be moved (live clock).
+          const pickerOpen = changeable && moving?.booking.id === b.id;
+          const lessonType = pickerOpen ? moving.calendar.lessonTypes.find((t) => t.id === b.lesson_type_id) : undefined;
           return (
             <BookingCard key={b.id} booking={b}>
               {contact ? <Contact contact={contact} /> : null}
@@ -232,7 +234,7 @@ function StudentBookings({ userId }: { userId: string }) {
                 />
                 {b.lesson_type_id ? (
                   <Button
-                    title={moving?.booking.id === b.id ? 'סגירה' : 'העברה'}
+                    title={pickerOpen ? 'סגירה' : 'העברה'}
                     variant="secondary"
                     onPress={() => startMoving(b)}
                     disabled={!changeable}
@@ -245,7 +247,7 @@ function StudentBookings({ userId }: { userId: string }) {
                   אפשר לבטל או להעביר עד {windowHours} שעות לפני השיעור. לשינוי יש לפנות למורה.
                 </Text>
               )}
-              {moving && lessonType ? (
+              {pickerOpen && lessonType ? (
                 <SlotPicker
                   tutorId={moving.tutor.id}
                   settings={moving.tutor}
@@ -254,7 +256,7 @@ function StudentBookings({ userId }: { userId: string }) {
                   timeOff={moving.calendar.timeOff}
                   excludeStart={b.starts_at}
                   onSelect={(start) =>
-                    router.push({ pathname: '/book', params: { type: lessonType.id, start, reschedule: b.id } })
+                    router.push({ pathname: '/book', params: { start, reschedule: b.id } })
                   }
                 />
               ) : null}
