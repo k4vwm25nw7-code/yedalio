@@ -1,8 +1,11 @@
 // RLS and booking tests against the LIVE Supabase project. Requires the
 // service role key file and SUPABASE_ACCESS_TOKEN (for the pg_tables check).
-// All throwaway users are deleted in after(), even when a test fails; deleting
-// them cascades to their tutors, calendars, bookings and reviews.
+// All throwaway users (and their avatars) are deleted in after(), even when a
+// test fails; deleting them cascades to their tutors, calendars, bookings and
+// reviews.
+import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 
 import { addDays, computeSlots, jerusalemDay, zonedToUtc } from '../../src/lib/domain.ts';
@@ -16,6 +19,7 @@ import {
   makeUsers,
   TUTOR_PRIVATE as PRIVATE,
 } from '../helpers.mjs';
+import { SUPABASE_URL } from '../../scripts/lib/supabase-admin.mjs';
 
 const REF = process.env.SUPABASE_PROJECT_REF ?? 'splafkvueovbfavyllfd';
 const admin = adminClient();
@@ -206,6 +210,11 @@ after(async () => {
   const { count } = await admin.from('bookings').select('id', { count: 'exact', head: true }).in('student_id', ids);
   assert.equal(count, 0, 'throwaway bookings remain');
   assert.deepEqual(await demoSnapshot(), demoBefore, 'demo tutors changed');
+  for (const id of ids) {
+    const { data, error } = await admin.storage.from('avatars').list(id);
+    assert.ifError(error);
+    assert.deepEqual(data, [], `avatar of ${id} still exists`);
+  }
 });
 
 describe('schema', () => {
@@ -781,7 +790,7 @@ describe('lock order', () => {
 });
 
 describe('reveal', () => {
-  const contact = () => studentC.client.from('tutor_private').select('payment_url, phone, email').eq('tutor_id', tutorA.id);
+  const contact = () => studentC.client.from('tutor_private').select('payment_url').eq('tutor_id', tutorA.id);
 
   it('4i: tutor_private is hidden while pending, visible once confirmed, hidden after cancel or decline', async () => {
     const lt = tutorA.lessonTypes[0].id;
@@ -927,7 +936,7 @@ describe('parity', () => {
 });
 
 describe('admin', () => {
-  it('7m: admin cannot approve a tutor without payment and contact details', async () => {
+  it('7m: admin cannot approve a tutor without a payment link', async () => {
     const { error } = await adm.client.rpc('admin_set_tutor_status', { p_tutor_id: tutor2.id, p_status: 'approved' });
     assert.equal(error?.code, '23514');
     const { data } = await admin.from('tutors').select('status').eq('id', tutor2.id).single();
@@ -959,5 +968,137 @@ describe('admin', () => {
     assert.ifError(error);
     const { data } = await admin.from('profiles').select('role').eq('id', studentB.id).single();
     assert.equal(data.role, 'tutor');
+  });
+});
+
+describe('public contact and photo', () => {
+  const CONTACT = { phone: '+972501234567', email: 'tutor@example.com', whatsapp: '+972521234567' };
+  const photoUrl = (id, v = 'abc123') => `${SUPABASE_URL}/storage/v1/object/public/avatars/${id}/avatar.jpg?v=${v}`;
+  const contactOf = async (id) => {
+    const { data, error } = await admin.from('tutors').select('phone, email, whatsapp, photo_url').eq('id', id).single();
+    assert.ifError(error);
+    return data;
+  };
+
+  it('the owner sets its contact and photo; anon reads them on an approved profile only', async () => {
+    const own = await tutor1.client
+      .from('tutors')
+      .update({ ...CONTACT, photo_url: photoUrl(tutor1.id) })
+      .eq('id', tutor1.id)
+      .select('id');
+    assert.equal(own.data?.length, 1, own.error?.message);
+    const { data, error } = await anon.from('tutors').select('phone, email, whatsapp, photo_url').eq('id', tutor1.id);
+    assert.ifError(error);
+    assert.deepEqual(data, [{ ...CONTACT, photo_url: photoUrl(tutor1.id) }]);
+
+    const pending = await tutor4.client.from('tutors').update(CONTACT).eq('id', tutor4.id).select('id');
+    assert.equal(pending.data?.length, 1, pending.error?.message);
+    assert.deepEqual((await anon.from('tutors').select('phone').eq('id', tutor4.id)).data, []);
+    assert.deepEqual((await studentA.client.from('tutors').select('phone').eq('id', tutor4.id)).data, []);
+  });
+
+  it('another user or a demoted tutor cannot change a contact or photo', async () => {
+    const before1 = await contactOf(tutor1.id);
+    for (const user of [tutor3, studentA]) {
+      const upd = await user.client.from('tutors').update({ phone: '+972509999999' }).eq('id', tutor1.id).select('id');
+      assert.deepEqual(upd.data ?? [], []);
+    }
+    assert.deepEqual(await contactOf(tutor1.id), before1);
+
+    const beforeS = await contactOf(tutorS.id);
+    const demoted = await tutorS.client
+      .from('tutors')
+      .update({ phone: '+972509999999', photo_url: photoUrl(tutorS.id) })
+      .eq('id', tutorS.id)
+      .select('id');
+    assert.deepEqual(demoted.data ?? [], []);
+    assert.deepEqual(await contactOf(tutorS.id), beforeS);
+  });
+
+  it('bad phone, email, WhatsApp and photo URLs are rejected with 23514', async () => {
+    const bad = [
+      { phone: '050-1234567' },
+      { phone: '+97231234567' },
+      { phone: '+15551234567' },
+      { whatsapp: '0521234567' },
+      { email: 'not-an-email' },
+      { email: 'a b@example.com' },
+      { email: `${'a'.repeat(243)}@example.com` },
+      { photo_url: photoUrl(tutor1.id) },
+      { photo_url: 'https://example.com/avatar.jpg' },
+      { photo_url: photoUrl(tutor3.id).replace('/avatar.jpg', '/x.jpg') },
+      { photo_url: photoUrl(tutor3.id).split('?')[0] },
+    ];
+    for (const patch of bad) {
+      const { error } = await tutor3.client.from('tutors').update(patch).eq('id', tutor3.id);
+      assert.equal(error?.code, '23514', JSON.stringify(patch));
+    }
+  });
+
+  it('tutor_private holds only the payment link', async () => {
+    for (const column of ['phone', 'email']) {
+      const { error } = await tutor1.client.from('tutor_private').select(column).eq('tutor_id', tutor1.id);
+      assert.ok(error, `tutor_private.${column} should not exist`);
+    }
+    const { data, error } = await tutor1.client.from('tutor_private').select('*').eq('tutor_id', tutor1.id);
+    assert.ifError(error);
+    assert.deepEqual(data, [{ tutor_id: tutor1.id, ...PRIVATE }]);
+  });
+});
+
+describe('avatars storage', () => {
+  const JPEG = readFileSync(new URL('../../scripts/assets/demo-avatar-1.jpg', import.meta.url));
+  const bucket = (user) => user.client.storage.from('avatars');
+  const upload = (user, path, body = JPEG, contentType = 'image/jpeg') =>
+    bucket(user).upload(path, body, { contentType, upsert: true, cacheControl: '3600' });
+  const exists = async (path) => {
+    const [folder, name] = path.split('/');
+    const { data, error } = await admin.storage.from('avatars').list(folder, { search: name });
+    assert.ifError(error);
+    return data.some((o) => o.name === name);
+  };
+  const own = (user) => `${user.id}/avatar.jpg`;
+
+  it('the owner uploads and replaces its avatar; the public URL serves it as image/jpeg', async () => {
+    assert.ifError((await upload(tutor1, own(tutor1))).error);
+    assert.ifError((await upload(tutor1, own(tutor1))).error, 'upsert replaces');
+    const res = await fetch(`${SUPABASE_URL}/storage/v1/object/public/avatars/${own(tutor1)}`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'image/jpeg');
+    assert.equal(Buffer.from(await res.arrayBuffer()).length, JPEG.length);
+  });
+
+  it('the owner cannot upload under another id or another name', async () => {
+    assert.ok((await upload(tutor1, own(tutor3))).error, 'other id');
+    assert.ok((await upload(tutor1, `${tutor1.id}/x.jpg`)).error, 'other name');
+    assert.equal(await exists(own(tutor3)), false);
+    assert.equal(await exists(`${tutor1.id}/x.jpg`), false);
+  });
+
+  it('anon, students and demoted tutors cannot upload, replace or delete', async () => {
+    assert.ok((await anon.storage.from('avatars').upload(own(tutor1), JPEG, { contentType: 'image/jpeg', upsert: true })).error, 'anon');
+    assert.ok((await upload(studentA, own(studentA))).error, 'student, own id');
+    assert.ok((await upload(studentA, own(tutor1))).error, 'student, tutor id');
+    assert.ok((await upload(tutorS, own(tutorS))).error, 'demoted tutor');
+    await anon.storage.from('avatars').remove([own(tutor1)]);
+    await bucket(studentA).remove([own(tutor1)]);
+    await bucket(tutor3).remove([own(tutor1)]);
+    assert.equal(await exists(own(tutor1)), true, 'still there');
+  });
+
+  it('files over 300 KB and GIFs are rejected', async () => {
+    assert.ok((await upload(tutor3, own(tutor3), Buffer.alloc(301 * 1024, 1))).error, 'too large');
+    assert.ok((await upload(tutor3, own(tutor3), JPEG, 'image/gif')).error, 'gif');
+    assert.equal(await exists(own(tutor3)), false);
+  });
+
+  it('the owner and an admin can delete', async () => {
+    assert.ifError((await upload(tutor3, own(tutor3))).error);
+    assert.ifError((await bucket(tutor3).remove([own(tutor3)])).error);
+    assert.equal(await exists(own(tutor3)), false, 'owner delete');
+    const { data, error } = await bucket(adm).remove([own(tutor1)]);
+    assert.ifError(error);
+    assert.equal(data.length, 1);
+    assert.equal(await exists(own(tutor1)), false, 'admin delete');
   });
 });
