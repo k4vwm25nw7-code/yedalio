@@ -5,7 +5,7 @@ import type { Booking } from '@/lib/api';
 import type { BookingStatus } from '@/lib/domain';
 import { formatDate, formatTimeRange } from '@/lib/format';
 
-import { colors, ui } from './theme';
+import { colors, radius, space, type, ui } from './theme';
 
 export const STATUS_LABEL: Record<BookingStatus, string> = {
   pending: 'ממתין לאישור המורה',
@@ -21,6 +21,13 @@ export const STATUS_COLOR: Record<BookingStatus, string> = {
   cancelled: colors.muted,
 };
 
+const STATUS_TINT: Record<BookingStatus, string> = {
+  pending: colors.warningTint,
+  confirmed: colors.successTint,
+  declined: colors.dangerTint,
+  cancelled: colors.border,
+};
+
 type Props = { booking: Booking; showTutor?: boolean; children?: ReactNode };
 
 export function BookingCard({ booking, showTutor = true, children }: Props) {
@@ -32,12 +39,21 @@ export function BookingCard({ booking, showTutor = true, children }: Props) {
       </Text>
       {booking.lesson_types ? <Text style={ui.muted}>{booking.lesson_types.name}</Text> : null}
       {booking.note ? <Text style={ui.muted}>{booking.note}</Text> : null}
-      <Text style={[styles.status, { color: STATUS_COLOR[booking.status] }]}>{STATUS_LABEL[booking.status]}</Text>
+      <Text style={[styles.status, { color: STATUS_COLOR[booking.status], backgroundColor: STATUS_TINT[booking.status] }]}>
+        {STATUS_LABEL[booking.status]}
+      </Text>
       {children}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  status: { fontSize: 14, fontWeight: '600' },
+  status: {
+    ...type.label,
+    alignSelf: 'flex-start',
+    paddingHorizontal: space.md,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+    overflow: 'hidden',
+  },
 });

@@ -1,12 +1,13 @@
 import { Link, router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BookingCard } from '@/components/BookingCard';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { SignInPrompt } from '@/components/SignInPrompt';
 import { SlotPicker } from '@/components/SlotPicker';
+import { EmptyState, ErrorState, LoadingState } from '@/components/States';
 import { WeekCalendar } from '@/components/WeekCalendar';
 import { ui } from '@/components/theme';
 import { getCalendar, getTutor, listBookings, setBookingStatus, type Booking, type Calendar } from '@/lib/api';
@@ -53,7 +54,11 @@ function TutorDashboard({ userId }: { userId: string }) {
   const [view, setView] = useState<'day' | 'week'>('week');
   // null means today; set by navigation.
   const [chosenDay, setChosenDay] = useState<string | null>(null);
+  // Fetch failures apart from failed actions.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Only the newest fetch may update data or the load error.
+  const latest = useRef(0);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [movingId, setMovingId] = useState<string | null>(null);
   const clock = useNow();
@@ -62,20 +67,30 @@ function TutorDashboard({ userId }: { userId: string }) {
   // picker closes because its booking may have moved.
   useFocusEffect(
     useCallback(() => {
-      let active = true;
+      const request = ++latest.current;
       setMovingId(null);
       fetchData(userId).then(
-        (loaded) => active && setData(loaded),
-        () => active && setError('לא הצלחנו לטעון את היומן'),
+        (loaded) => {
+          if (request !== latest.current) return;
+          setData(loaded);
+          setLoadError(null);
+        },
+        () => request === latest.current && setLoadError('לא הצלחנו לטעון את היומן'),
       );
       return () => {
-        active = false;
+        latest.current++;
       };
     }, [userId]),
   );
 
   if (!data || !clock) {
-    return error ? <Text style={[ui.error, styles.pad]}>{error}</Text> : <ActivityIndicator style={styles.pad} />;
+    return loadError ? (
+      <View style={ui.screen}>
+        <ErrorState message={loadError} />
+      </View>
+    ) : (
+      <LoadingState />
+    );
   }
   const { tutor, bookings, calendar } = data;
   const today = jerusalemDay(clock);
@@ -83,7 +98,7 @@ function TutorDashboard({ userId }: { userId: string }) {
   if (!tutor) {
     return (
       <View style={ui.screen}>
-        <Text style={ui.text}>עדיין אין לך פרופיל מורה.</Text>
+        <EmptyState title="עדיין אין לך פרופיל מורה." />
         <Link href="/become-tutor" style={ui.link}>
           הצטרפות כמורה
         </Link>
@@ -101,7 +116,12 @@ function TutorDashboard({ userId }: { userId: string }) {
     setError(null);
     try {
       await setBookingStatus(id, status);
-      setData(await fetchData(userId));
+      const request = ++latest.current;
+      const loaded = await fetchData(userId);
+      if (request === latest.current) {
+        setData(loaded);
+        setLoadError(null);
+      }
     } catch {
       setError('העדכון נכשל. נסו שוב.');
     } finally {
@@ -165,6 +185,7 @@ function TutorDashboard({ userId }: { userId: string }) {
         <Link href="/availability" style={ui.link}>
           שעות פעילות, ימי חופש וסוגי שיעורים
         </Link>
+        {loadError ? <ErrorState message={loadError} /> : null}
         {error ? <Text style={ui.error}>{error}</Text> : null}
 
         {pending.length > 0 ? (
@@ -211,7 +232,7 @@ function TutorDashboard({ userId }: { userId: string }) {
         ) : (
           <>
             <Text style={ui.heading}>{formatDayLabel(selectedDay)}</Text>
-            {dayBookings.length === 0 ? <Text style={ui.muted}>אין שיעורים ביום הזה.</Text> : null}
+            {dayBookings.length === 0 ? <EmptyState title="אין שיעורים ביום הזה." /> : null}
             {dayBookings.map((b) => (
               <BookingCard key={b.id} booking={b} showTutor={false}>
                 {actions(b)}
@@ -225,6 +246,5 @@ function TutorDashboard({ userId }: { userId: string }) {
 }
 
 const styles = StyleSheet.create({
-  pad: { margin: 16 },
   toolbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
 });

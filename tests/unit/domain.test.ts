@@ -369,8 +369,8 @@ describe('averageRating', () => {
 describe('tutorShareUrl', () => {
   it('builds a static-hosting link with the base path', () => {
     assert.equal(
-      tutorShareUrl('https://k4vwm25nw7-code.github.io', '/yedalio', 'abc-123'),
-      'https://k4vwm25nw7-code.github.io/yedalio/tutor?id=abc-123',
+      tutorShareUrl('https://k4vwm25nw7-code.github.io', '/mifgash', 'abc-123'),
+      'https://k4vwm25nw7-code.github.io/mifgash/tutor?id=abc-123',
     );
   });
 });

@@ -1,11 +1,12 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
 import { ReviewList } from '@/components/ReviewList';
 import { SlotPicker } from '@/components/SlotPicker';
+import { EmptyState, LoadingState } from '@/components/States';
 import { modeLabel } from '@/components/TutorCard';
 import { ui } from '@/components/theme';
 import { getCalendar, getTutor, listReviews, type Calendar, type Review } from '@/lib/api';
@@ -86,11 +87,11 @@ function TutorProfile({ id }: { id?: string }) {
   if (data === null) {
     return (
       <View style={ui.screen}>
-        <Text style={ui.text}>המורה לא נמצא/ה.</Text>
+        <EmptyState title="המורה לא נמצא/ה." />
       </View>
     );
   }
-  if (data === undefined) return <ActivityIndicator style={styles.loading} />;
+  if (data === undefined) return <LoadingState />;
 
   const { tutor, calendar, reviews } = data;
   const lessonType = calendar.lessonTypes.find((t) => t.id === typeId) ?? calendar.lessonTypes[0];
@@ -111,7 +112,7 @@ function TutorProfile({ id }: { id?: string }) {
         {tutor.status !== 'approved' ? (
           <Text style={ui.muted}>הפרופיל ממתין לאישור מנהל ואינו מוצג לציבור.</Text>
         ) : !lessonType ? (
-          <Text style={ui.muted}>המורה עדיין לא הגדיר/ה סוגי שיעורים.</Text>
+          <EmptyState title="המורה עדיין לא הגדיר/ה סוגי שיעורים." />
         ) : (
           <>
             <View style={ui.row}>
@@ -147,7 +148,6 @@ function TutorProfile({ id }: { id?: string }) {
 }
 
 const styles = StyleSheet.create({
-  loading: { marginTop: 32 },
   photo: { width: 120, height: 120, borderRadius: 60, alignSelf: 'center' },
   section: { gap: 2 },
   copy: { gap: 4, alignItems: 'flex-start' },

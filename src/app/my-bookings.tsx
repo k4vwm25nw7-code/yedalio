@@ -1,6 +1,6 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
+import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BookingCard } from '@/components/BookingCard';
 import { Button } from '@/components/Button';
@@ -8,6 +8,7 @@ import { Chip } from '@/components/Chip';
 import { Field } from '@/components/Field';
 import { SignInPrompt } from '@/components/SignInPrompt';
 import { SlotPicker } from '@/components/SlotPicker';
+import { EmptyState, ErrorState, LoadingState } from '@/components/States';
 import { ui } from '@/components/theme';
 import {
   addReview,
@@ -132,7 +133,11 @@ type Moving = { booking: Booking; tutor: Tutor; calendar: Calendar };
 
 function StudentBookings({ userId }: { userId: string }) {
   const [data, setData] = useState<Data | null>(null);
+  // Fetch failures (retryable via reload) apart from failed actions.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Only the newest fetch (focus or reload) may update data or the load error.
+  const latest = useRef(0);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [moving, setMoving] = useState<Moving | null>(null);
   const now = useNow();
@@ -141,23 +146,31 @@ function StudentBookings({ userId }: { userId: string }) {
   // open slot picker closes because its booking may have moved.
   useFocusEffect(
     useCallback(() => {
-      let active = true;
+      const request = ++latest.current;
       setMoving(null);
       fetchData(userId).then(
-        (loaded) => active && setData(loaded),
-        () => active && setError('לא הצלחנו לטעון את השיעורים'),
+        (loaded) => {
+          if (request !== latest.current) return;
+          setData(loaded);
+          setLoadError(null);
+        },
+        () => request === latest.current && setLoadError('לא הצלחנו לטעון את השיעורים'),
       );
       return () => {
-        active = false;
+        latest.current++;
       };
     }, [userId]),
   );
 
   async function reload() {
+    const request = ++latest.current;
     try {
-      setData(await fetchData(userId));
+      const loaded = await fetchData(userId);
+      if (request !== latest.current) return;
+      setData(loaded);
+      setLoadError(null);
     } catch {
-      setError('לא הצלחנו לרענן את השיעורים');
+      if (request === latest.current) setLoadError('לא הצלחנו לרענן את השיעורים');
     }
   }
 
@@ -171,6 +184,7 @@ function StudentBookings({ userId }: { userId: string }) {
   async function cancel(id: string) {
     setBusyId(id);
     setError(null);
+    setLoadError(null);
     try {
       await setBookingStatus(id, 'cancelled');
       await reload();
@@ -197,8 +211,18 @@ function StudentBookings({ userId }: { userId: string }) {
     }
   }
 
+  const loadErrorState = loadError ? (
+    <ErrorState
+      message={loadError}
+      onRetry={() => {
+        setLoadError(null);
+        void reload();
+      }}
+    />
+  ) : null;
+
   if (!data || !now) {
-    return error ? <Text style={[ui.error, styles.pad]}>{error}</Text> : <ActivityIndicator style={styles.pad} />;
+    return loadErrorState ? <View style={ui.screen}>{loadErrorState}</View> : <LoadingState />;
   }
 
   const { bookings, contacts, reviewed } = data;
@@ -219,10 +243,11 @@ function StudentBookings({ userId }: { userId: string }) {
     <ScrollView>
       <View style={ui.screen}>
         <Text style={ui.title}>השיעורים שלי</Text>
+        {loadErrorState}
         {error ? <Text style={ui.error}>{error}</Text> : null}
 
         <Text style={ui.heading}>שיעורים קרובים</Text>
-        {upcoming.length === 0 ? <Text style={ui.muted}>אין שיעורים קרובים.</Text> : null}
+        {upcoming.length === 0 ? <EmptyState title="אין שיעורים קרובים." /> : null}
         {upcoming.map((b) => {
           const changeable = canStudentCancel(b.starts_at, b.cancel_window_hours, now);
           const contact = b.status === 'confirmed' ? contacts[b.tutor_id] : undefined;
@@ -272,7 +297,7 @@ function StudentBookings({ userId }: { userId: string }) {
         })}
 
         <Text style={ui.heading}>שיעורים קודמים</Text>
-        {past.length === 0 ? <Text style={ui.muted}>אין עדיין שיעורים קודמים.</Text> : null}
+        {past.length === 0 ? <EmptyState title="אין עדיין שיעורים קודמים." /> : null}
         {past.map((b) => {
           // Confirmed lessons keep payment and contact details after they end.
           const contact = b.status === 'confirmed' ? contacts[b.tutor_id] : undefined;
@@ -289,6 +314,5 @@ function StudentBookings({ userId }: { userId: string }) {
 }
 
 const styles = StyleSheet.create({
-  pad: { margin: 16 },
   block: { gap: 6, marginTop: 4 },
 });

@@ -1,4 +1,4 @@
-# Yedalio (ידעליו)
+# Mifgash (מפגש)
 
 A Hebrew, mobile-first marketplace that connects Israeli students and parents with private tutors.
 
@@ -8,20 +8,20 @@ A Hebrew, mobile-first marketplace that connects Israeli students and parents wi
 - Tutors see a day/week calendar of their bookings and confirm, decline, cancel or reschedule. Students see upcoming and past lessons in "my lessons" and can cancel or reschedule until the tutor's cancellation window starts.
 - After confirm, the student sees the tutor's PayBox/Bit payment link and contact details. Payment happens outside the app.
 - After a confirmed lesson has ended, the student can rate the tutor once (1-5 and a short text). The tutor page shows reviews and the average.
-- Every tutor page has a share link (`/yedalio/tutor?id=...`) with a copy button.
+- Every tutor page has a share link (`/mifgash/tutor?id=...`) with a copy button.
 - New tutors stay pending until an admin approves them.
 
 All times are Israel time (Asia/Jerusalem), whatever the device's timezone.
 
-It is an Expo (SDK 58) + expo-router static web export, installable as a PWA, backed by Supabase (auth by email magic link, Postgres with RLS).
+It is an Expo (SDK 58) + expo-router static web export, installable as a PWA, backed by Supabase (auth by email magic link, Postgres with RLS). The look comes from design tokens in `src/components/theme.ts` (brand colours, Heebo type, spacing, radii, shadows) and shared loading/empty/error states in `src/components/States.tsx`.
 
-Live: https://k4vwm25nw7-code.github.io/yedalio/
+Live: https://k4vwm25nw7-code.github.io/mifgash/
 
 ## Run locally
 
 ```bash
 npm install          # also installs the pre-push secret check (.githooks)
-npm run web          # expo dev server; open http://localhost:8081/yedalio/
+npm run web          # expo dev server; open http://localhost:8081/mifgash/
 ```
 
 Magic links redirect to the URL that requested them. The Supabase auth allow-list contains the GitHub Pages URL and `http://localhost:8081/**`.
@@ -37,8 +37,8 @@ Pushing to `main` runs `.github/workflows/deploy.yml`, which type-checks, lints,
 To preview the export under the real base path:
 
 ```bash
-mkdir -p /tmp/site && rm -rf /tmp/site/yedalio && cp -r dist /tmp/site/yedalio
-npx serve /tmp/site -l 3000     # http://localhost:3000/yedalio/
+mkdir -p /tmp/site && rm -rf /tmp/site/mifgash && cp -r dist /tmp/site/mifgash
+npx serve /tmp/site -l 3000     # http://localhost:3000/mifgash/
 ```
 
 ## Database
@@ -81,7 +81,7 @@ bash scripts/check-secrets.sh --self-test
 Screenshots (headless Chrome, 390x844 @2x; `v2-tutor-week` is grown to the full page so the pending strip and the week grid both show) of browse, tutor profile and admin list, plus the v2 shots `v2-tutor-slots`, `v2-booking-confirm`, `v2-tutor-week`, `v2-availability` and `v2-search-date`. Signed-in sessions, role lookups and every table and RPC response come from local fixtures, so no users are created and nothing is written to the live database:
 
 ```bash
-node scripts/screenshots.mjs --url http://localhost:3000/yedalio/ [--out DIR]
+node scripts/screenshots.mjs --url http://localhost:3000/mifgash/ [--out DIR]
 ```
 
 ## Before launch

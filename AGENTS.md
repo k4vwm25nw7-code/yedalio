@@ -1,11 +1,11 @@
 This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
 
-## Project: Yedalio (ידעליו)
+## Project: Mifgash (מפגש)
 
-Marketplace connecting Israeli students/parents with private tutors. Hebrew-first RTL, mobile-first web PWA served from GitHub Pages at `/yedalio/`. Since v2 each tutor has a calendar (weekly hours, days off, lesson types, booking rules) and students book open slots themselves.
+Marketplace connecting Israeli students/parents with private tutors. Hebrew-first RTL, mobile-first web PWA served from GitHub Pages at `/mifgash/`. Since v2 each tutor has a calendar (weekly hours, days off, lesson types, booking rules) and students book open slots themselves.
 
-- **Stack:** Expo SDK 58 + expo-router, web target only (static export, `experiments.baseUrl: "/yedalio"`), `@supabase/supabase-js` against project `splafkvueovbfavyllfd`. Plain RN components + `StyleSheet`; no UI kit.
-- **Layout:** routes in `src/app/` (query params like `tutor?id=`, no dynamic segments); UI pieces in `src/components/`; `src/lib/domain.ts` is the only home for regions/levels/subjects, the payment host allow-list and pure rules, including Israel-time helpers and `computeSlots` (keep it import-free so `node --test` and `test:rls` can load it); `src/lib/format.ts` formats Hebrew dates and times; `src/lib/api.ts` holds every Supabase query; SQL in `supabase/migrations/NNNN_name.sql`.
+- **Stack:** Expo SDK 58 + expo-router, web target only (static export, `experiments.baseUrl: "/mifgash"`), `@supabase/supabase-js` against project `splafkvueovbfavyllfd`. Plain RN components + `StyleSheet`; no UI kit.
+- **Layout:** routes in `src/app/` (query params like `tutor?id=`, no dynamic segments); UI pieces in `src/components/`, styled only with the tokens in `theme.ts` (colors, gradient, space, radius, fonts/type with Heebo 400/500/700, shadow; the only file with hex colours, import-free so the contrast test can load it) and using `States.tsx` (`LoadingState`, `EmptyState`, `ErrorState`) for loading, empty and load-error UI; `src/lib/domain.ts` is the only home for regions/levels/subjects, the payment host allow-list and pure rules, including Israel-time helpers and `computeSlots` (keep it import-free so `node --test` and `test:rls` can load it); `src/lib/format.ts` formats Hebrew dates and times; `src/lib/api.ts` holds every Supabase query; SQL in `supabase/migrations/NNNN_name.sql`.
 - **Language:** code, comments and commits in English; all UI copy in Hebrew.
 - **Time:** every time is Asia/Jerusalem (`Intl`, no date library). Days are `YYYY-MM-DD` strings, times of day are minutes from local midnight. Weekly ranges are 06:00-24:00 on a 15-minute grid, so they never touch the 02:00 clock change. Wrap time ranges shown in Hebrew text in `formatTimeRange` (LTR isolate), or bidi swaps the two times.
 
@@ -41,7 +41,7 @@ npm run seed             # idempotent: 9 approved demo tutors with lesson types 
 npm run check-secrets    # secret scan of the git index; also the pre-push hook
 bash scripts/check-secrets.sh --self-test
 node scripts/make-admin.mjs <email>
-node scripts/screenshots.mjs --url http://localhost:3000/yedalio/   # 8 PNGs (3 v1 names + 5 v2-*) to /workspace/apps/yedalio-screens/
+node scripts/screenshots.mjs --url http://localhost:3000/mifgash/   # 10 PNGs (3 v1 names + 5 v2-* + states-empty/-loading) to /workspace/apps/mifgash-screens/
 ```
 
 Run lint and typecheck before declaring any task done.

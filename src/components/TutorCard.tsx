@@ -3,7 +3,7 @@ import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { Tutor } from '@/lib/domain';
 
-import { colors, ui } from './theme';
+import { colors, fonts, shadow, type, ui } from './theme';
 
 export function modeLabel(t: Pick<Tutor, 'online' | 'in_person'>): string {
   if (t.online && t.in_person) return 'אונליין ופרונטלי';
@@ -39,11 +39,11 @@ export function TutorCard({ tutor }: { tutor: Tutor }) {
 const styles = StyleSheet.create({
   card: { flexDirection: 'row', gap: 12, alignItems: 'center' },
   photo: { width: 56, height: 56, borderRadius: 28 },
-  placeholder: { backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
-  initial: { fontSize: 22, fontWeight: '700', color: colors.primary },
+  placeholder: { backgroundColor: colors.primaryTint, alignItems: 'center', justifyContent: 'center' },
+  initial: { ...type.title, fontSize: 22, lineHeight: 28, color: colors.primary },
   body: { flex: 1, gap: 2 },
-  price: { fontSize: 15, fontWeight: '600', color: colors.text },
+  price: { ...type.body, fontSize: 15, fontWeight: fonts.bold, color: colors.primary },
 });
 
 // Link asChild merges styles by object spread, so the child needs a flat style.
-const cardStyle = StyleSheet.flatten([ui.card, styles.card]);
+const cardStyle = StyleSheet.flatten([ui.card, styles.card, { boxShadow: shadow.raised }]);

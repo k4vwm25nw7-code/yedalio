@@ -1,5 +1,6 @@
-// Captures 390x844 @2x screenshots of the main screens with headless Chrome
-// over raw CDP (Node's built-in WebSocket). Signed-in screens use fixture
+// Captures 390x844 @2x screenshots of the main screens (plus my-bookings in
+// its empty and loading states) with headless Chrome over raw CDP (Node's
+// built-in WebSocket). Signed-in screens use fixture
 // users: unsigned local sessions, injected only into trusted origins, that the
 // live API would reject. Browser REST and RPC calls (role lookups included) are
 // answered locally: real demo tutors with their real lesson types and hours,
@@ -8,7 +9,7 @@
 // The script only reads demo tutors with the anon key; nothing is written to
 // the live database. Chrome is cleaned up on completion or interruption.
 //
-// Usage: node scripts/screenshots.mjs [--url http://localhost:3000/yedalio/] [--out DIR]
+// Usage: node scripts/screenshots.mjs [--url http://localhost:3000/mifgash/] [--out DIR]
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -23,8 +24,8 @@ import { anonClient, SUPABASE_URL } from './lib/supabase-admin.mjs';
 
 const { values: args } = parseArgs({
   options: {
-    url: { type: 'string', default: 'http://localhost:3000/yedalio/' },
-    out: { type: 'string', default: '/workspace/apps/yedalio-screens' },
+    url: { type: 'string', default: 'http://localhost:3000/mifgash/' },
+    out: { type: 'string', default: '/workspace/apps/mifgash-screens' },
     chrome: { type: 'string', default: '/usr/bin/google-chrome' },
   },
 });
@@ -120,7 +121,7 @@ class Cdp {
 }
 
 function launchChrome() {
-  const profile = mkdtempSync(join(tmpdir(), 'yedalio-chrome-'));
+  const profile = mkdtempSync(join(tmpdir(), 'mifgash-chrome-'));
   const proc = spawn(
     args.chrome,
     [
@@ -195,18 +196,38 @@ async function waitForText(cdp, texts, timeoutMs = 20000) {
   throw new Error(`Timed out on ${route} waiting for: ${missing.join(', ')}`);
 }
 
+// Heebo swaps in after first paint and reflows the text, so wait for every
+// weight before tapping (a tap point measured earlier can miss) or capturing.
+// Short synchronous polls, like waitForText, so no evaluation spans a reload.
+// Each poll requests every weight (a face no text uses yet, like 400 on the
+// loading screen, would otherwise never load) without awaiting the promise.
+async function waitForFonts(cdp, timeoutMs = 20000) {
+  const check = `['400', '500', '700'].every((w) => {
+    void document.fonts.load(w + ' 16px Heebo').catch(() => {});
+    return [...document.fonts].some((f) =>
+      f.family.replace(/"/g, '') === 'Heebo' && String(f.weight) === w && f.status === 'loaded');
+  })`;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await cdp.eval(check)) return;
+    await sleep(250, undefined, { signal });
+  }
+  throw new Error('Timed out waiting for the Heebo font');
+}
+
 async function navigate(cdp, path) {
   const { errorText } = await cdp.send('Page.navigate', { url: new URL(path, BASE).href });
   if (errorText) throw new Error('Chrome could not navigate to the screenshot page');
 }
 
 // Taps the center of the innermost element whose text starts with `text`
-// (a real pointer event, like a finger).
+// (a real pointer event, like a finger), scrolled into view first.
 async function tap(cdp, text) {
   const point = await cdp.eval(`(() => {
     const all = [...document.querySelectorAll('body *')].filter((el) => el.textContent.trim().startsWith(${JSON.stringify(text)}));
     const el = all.find((e) => ![...e.children].some((c) => all.includes(c)));
     if (!el) return null;
+    el.scrollIntoView({ block: 'center' });
     const r = el.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   })()`);
@@ -244,7 +265,7 @@ async function growToContent(cdp) {
 // fullHeight: capture the whole page instead of one phone screen.
 async function shoot(cdp, name, { path, session, waitFor, before, waitAfter = [], fullHeight = false }) {
   await navigate(cdp, '');
-  await waitForText(cdp, ['ידעליו']);
+  await waitForText(cdp, ['מפגש']);
   // The origin check runs in the same evaluation as the write, so a redirect
   // after load cannot receive the session.
   const injected = await cdp.eval(`(() => {
@@ -256,6 +277,7 @@ async function shoot(cdp, name, { path, session, waitFor, before, waitAfter = []
   if (!injected) throw new Error('Page left the trusted origin; session not injected');
   await navigate(cdp, path);
   await waitForText(cdp, waitFor);
+  await waitForFonts(cdp);
   if (before) {
     await before();
     await waitForText(cdp, waitAfter);
@@ -415,8 +437,20 @@ function buildFixtures(demos, demoCalendar, { tutor }) {
   };
 }
 
+// Requests of users.waiting stay paused (in flight) until released, so the
+// screen shows its loading state for as long as the shot needs.
+const held = [];
+let onHeld = () => {};
+
+async function releaseHeld(cdp) {
+  for (const requestId of held.splice(0)) {
+    // A navigation may already have cancelled it.
+    await cdp.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' }).catch(() => {});
+  }
+}
+
 async function serveFixtures(cdp, demos, fx, users) {
-  const { tutor } = users;
+  const { tutor, waiting } = users;
   const roles = new Map(Object.values(users).map((u) => [`eq.${u.id}`, u.role]));
   const cors = [
     { name: 'Access-Control-Allow-Origin', value: ORIGIN },
@@ -433,6 +467,11 @@ async function serveFixtures(cdp, demos, fx, users) {
     let rows;
     if (request.method === 'OPTIONS') {
       await cdp.send('Fetch.fulfillRequest', { requestId, responseCode: 204, responseHeaders: cors });
+      return;
+    }
+    if (pathname === '/rest/v1/bookings' && params.get('student_id') === `eq.${waiting.id}`) {
+      held.push(requestId);
+      onHeld();
       return;
     }
     if (request.method === 'GET') {
@@ -541,8 +580,13 @@ try {
   signal.throwIfAborted();
   chrome = launchChrome();
   const cdp = await chrome.connect();
-  const users = { student: fixtureUser(901, 'student'), tutor: fixtureUser(902, 'tutor'), adm: fixtureUser(903, 'admin') };
-  const { adm, student, tutor } = users;
+  const users = {
+    student: fixtureUser(901, 'student'),
+    tutor: fixtureUser(902, 'tutor'),
+    adm: fixtureUser(903, 'admin'),
+    waiting: fixtureUser(904, 'student'),
+  };
+  const { adm, student, tutor, waiting } = users;
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
   await cdp.send('Emulation.setDeviceMetricsOverride', VIEWPORT);
@@ -599,6 +643,34 @@ try {
     session: adm.session,
     waitFor: ['מורים ממתינים לאישור', PENDING_NAME, FIXTURE_NOTE],
   });
+  // The fixture student has no bookings (only the tutor's list has rows).
+  await shoot(cdp, 'states-empty', {
+    path: 'my-bookings',
+    session: student.session,
+    waitFor: ['השיעורים שלי', 'אין שיעורים קרובים.', 'אין עדיין שיעורים קודמים.'],
+  });
+  // Captured while the bookings request is still paused, then released.
+  const bookingsHeld = new Promise((resolve) => (onHeld = resolve));
+  try {
+    await shoot(cdp, 'states-loading', {
+      path: 'my-bookings',
+      session: waiting.session,
+      waitFor: [],
+      before: async () => {
+        // Race handlers absorb the aborted timer's rejection.
+        const timer = new AbortController();
+        const timeout = sleep(20000, false, { signal: AbortSignal.any([signal, timer.signal]) });
+        const held = await Promise.race([bookingsHeld.then(() => true), timeout]).finally(() => timer.abort());
+        if (!held) throw new Error('my-bookings never requested its bookings');
+        if (!(await cdp.eval(`!!document.querySelector('[role="progressbar"]')`))) {
+          throw new Error('my-bookings shows no loading indicator');
+        }
+      },
+    });
+  } finally {
+    onHeld = () => {};
+    await releaseHeld(cdp);
+  }
 } catch (error) {
   if (!process.exitCode) reportFailure(signal.aborted ? signal.reason : error);
 } finally {

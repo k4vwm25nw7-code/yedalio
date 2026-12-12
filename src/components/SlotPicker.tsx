@@ -1,6 +1,6 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { getBusy } from '@/lib/api';
 import {
@@ -21,7 +21,8 @@ import {
 import { formatDayLabel, formatShortDay, formatTime } from '@/lib/format';
 import { useNow } from '@/lib/useNow';
 
-import { colors, ui } from './theme';
+import { EmptyState, ErrorState, LoadingState } from './States';
+import { colors, fonts, radius, space, type, ui } from './theme';
 
 type Props = {
   tutorId: string;
@@ -94,11 +95,11 @@ export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excl
     });
   }, [loaded, now, excludeStart, lessonType.minutes, rules, timeOff, settings]);
 
-  if (failed) return <Text style={ui.error}>לא הצלחנו לטעון את המועדים הפנויים</Text>;
-  if (!loaded || !now) return <ActivityIndicator />;
+  if (failed) return <ErrorState message="לא הצלחנו לטעון את המועדים הפנויים" />;
+  if (!loaded || !now) return <LoadingState />;
 
   const firstOpen = days.find((d) => d.slots.length > 0)?.day ?? null;
-  if (!firstOpen) return <Text style={ui.muted}>אין כרגע מועדים פנויים.</Text>;
+  if (!firstOpen) return <EmptyState title="אין כרגע מועדים פנויים." />;
   const day = days.find((d) => d.day === chosenDay && d.slots.length > 0) ?? days.find((d) => d.day === firstOpen)!;
 
   return (
@@ -140,11 +141,11 @@ export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excl
 
 const styles = StyleSheet.create({
   wrap: { gap: 10 },
-  strip: { gap: 8 },
+  strip: { gap: space.sm },
   day: {
     width: 56,
-    paddingVertical: 8,
-    borderRadius: 10,
+    paddingVertical: space.sm,
+    borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
     alignItems: 'center',
@@ -152,19 +153,20 @@ const styles = StyleSheet.create({
   },
   daySelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   dayClosed: { opacity: 0.35 },
-  dayName: { fontSize: 13, color: colors.muted },
-  dayDate: { fontSize: 16, fontWeight: '600', color: colors.text },
-  selectedText: { color: '#fff' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  dayName: { ...type.caption, fontSize: 13, color: colors.muted },
+  dayDate: { ...type.body, fontWeight: fonts.bold, color: colors.text },
+  selectedText: { color: colors.onPrimary },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   slot: {
     minWidth: 72,
     minHeight: 40,
     paddingHorizontal: 10,
-    borderRadius: 10,
+    borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.primary,
+    backgroundColor: colors.primaryTint,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  slotText: { fontSize: 15, fontWeight: '600', color: colors.primary },
+  slotText: { ...type.body, fontSize: 15, fontWeight: fonts.bold, color: colors.primary },
 });
