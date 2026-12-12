@@ -312,6 +312,22 @@ export function computeSlots(input: SlotInput): Date[] {
   return slots.sort((a, b) => a.getTime() - b.getTime());
 }
 
+export type TimeWindow = { from: number; to: number };
+
+// The range of busy times needed to offer slots from now on: up to the end of
+// the last bookable day plus the buffer, since a slot ending at 24:00 still
+// blocks [24:00, 24:00 + buffer).
+export function busyWindow(now: Date, settings: Pick<TutorSettings, 'buffer_min' | 'horizon_days'>): TimeWindow {
+  const lastEnd = zonedToUtc(addDays(jerusalemDay(now), settings.horizon_days), 0).getTime();
+  return { from: now.getTime(), to: lastEnd + settings.buffer_min * 60_000 };
+}
+
+// True when every booking that could block the slot lies in the loaded window.
+export function slotCovered(slot: Date, lessonMinutes: number, bufferMin: number, loaded: TimeWindow): boolean {
+  const start = slot.getTime();
+  return start >= loaded.from && start + (lessonMinutes + bufferMin) * 60_000 <= loaded.to;
+}
+
 export function canStudentCancel(startsAt: string, cancelWindowHours: number, now: Date): boolean {
   return now.getTime() < Date.parse(startsAt) - cancelWindowHours * 3_600_000;
 }

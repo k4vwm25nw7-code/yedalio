@@ -5,15 +5,17 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { getBusy } from '@/lib/api';
 import {
   addDays,
+  busyWindow,
   computeSlots,
   jerusalemDay,
+  slotCovered,
   weekdayOf,
   WEEKDAYS,
-  zonedToUtc,
   type AvailabilityRule,
   type BusyRange,
   type LessonType,
   type TimeOff,
+  type TimeWindow,
   type TutorSettings,
 } from '@/lib/domain';
 import { formatDayLabel, formatShortDay, formatTime } from '@/lib/format';
@@ -33,26 +35,32 @@ type Props = {
   onSelect: (startsAt: string) => void;
 };
 
+type Loaded = { busy: BusyRange[]; range: TimeWindow };
+
 // Date strip for the booking horizon plus the free slots of the chosen day.
-// Busy ranges are refetched whenever the screen gains focus; slots for every
-// day are computed locally with the same rules as the server (free_slots_at),
-// against a clock that keeps ticking while the screen is open.
+// Busy ranges are refetched whenever the screen gains focus and whenever the
+// Israel day changes (the strip then moves on by a day); slots for every day
+// are computed locally with the same rules as the server (free_slots_at),
+// against a clock that keeps ticking while the screen is open. Only slots
+// inside the loaded window are shown.
 export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excludeStart, onSelect }: Props) {
-  const [loadedBusy, setLoadedBusy] = useState<BusyRange[] | null>(null);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [failed, setFailed] = useState(false);
   const [chosenDay, setChosenDay] = useState<string | null>(null);
   const now = useNow();
+  const today = now ? jerusalemDay(now) : null;
+  const { horizon_days: horizonDays, buffer_min: bufferMin } = settings;
 
   // "now" is only known on the client, so it is read in the effect, never during render.
   useFocusEffect(
     useCallback(() => {
+      if (!today) return;
       let active = true;
-      const from = new Date();
-      const end = zonedToUtc(addDays(jerusalemDay(from), settings.horizon_days), 0);
-      getBusy(tutorId, from, end).then(
+      const range = busyWindow(new Date(), { horizon_days: horizonDays, buffer_min: bufferMin });
+      getBusy(tutorId, new Date(range.from), new Date(range.to)).then(
         (busy) => {
           if (!active) return;
-          setLoadedBusy(busy);
+          setLoaded({ busy, range });
           setFailed(false);
         },
         () => active && setFailed(true),
@@ -60,12 +68,12 @@ export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excl
       return () => {
         active = false;
       };
-    }, [tutorId, settings.horizon_days]),
+    }, [tutorId, horizonDays, bufferMin, today]),
   );
 
   const days = useMemo(() => {
-    if (!loadedBusy || !now) return [];
-    const busy = loadedBusy.filter((b) => excludeStart === undefined || Date.parse(b.start) !== Date.parse(excludeStart));
+    if (!loaded || !now) return [];
+    const busy = loaded.busy.filter((b) => excludeStart === undefined || Date.parse(b.start) !== Date.parse(excludeStart));
     const today = jerusalemDay(now);
     return Array.from({ length: settings.horizon_days }, (_, i) => {
       const day = addDays(today, i);
@@ -77,13 +85,17 @@ export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excl
         timeOff,
         busy,
         settings,
-      }).filter((slot) => excludeStart === undefined || slot.getTime() !== Date.parse(excludeStart));
+      }).filter(
+        (slot) =>
+          slotCovered(slot, lessonType.minutes, settings.buffer_min, loaded.range) &&
+          (excludeStart === undefined || slot.getTime() !== Date.parse(excludeStart)),
+      );
       return { day, slots };
     });
-  }, [loadedBusy, now, excludeStart, lessonType.minutes, rules, timeOff, settings]);
+  }, [loaded, now, excludeStart, lessonType.minutes, rules, timeOff, settings]);
 
   if (failed) return <Text style={ui.error}>לא הצלחנו לטעון את המועדים הפנויים</Text>;
-  if (!loadedBusy || !now) return <ActivityIndicator />;
+  if (!loaded || !now) return <ActivityIndicator />;
 
   const firstOpen = days.find((d) => d.slots.length > 0)?.day ?? null;
   if (!firstOpen) return <Text style={ui.muted}>אין כרגע מועדים פנויים.</Text>;

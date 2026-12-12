@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import {
   addDays,
   averageRating,
+  busyWindow,
   canReview,
   canStudentCancel,
   canTransition,
@@ -19,6 +20,7 @@ import {
   normalizePaymentUrl,
   parseMaxPrice,
   pgArrayLiteral,
+  slotCovered,
   tutorQueryFilters,
   tutorShareUrl,
   validateBooking,
@@ -284,6 +286,35 @@ describe('computeSlots', () => {
     assert.equal(march[0].toISOString(), '2027-03-26T13:00:00.000Z');
     const october = computeSlots({ ...base, rules, day: '2027-10-31', now: new Date('2027-10-29T00:00:00Z') });
     assert.equal(october[0].toISOString(), '2027-10-31T14:00:00.000Z');
+  });
+});
+
+describe('busyWindow and slotCovered', () => {
+  // 23:30 on 2027-03-24 in Israel (UTC+2) is already 2027-03-24; horizon 2 days.
+  const now = new Date('2027-03-24T21:30:00Z');
+  const settings = { horizon_days: 2, buffer_min: 15 };
+  it('runs from now to the end of the last bookable day plus the buffer', () => {
+    const w = busyWindow(now, settings);
+    assert.equal(w.from, now.getTime());
+    // Last day is 2027-03-25; it ends at 2027-03-26 00:00 Israel = 2027-03-25T22:00Z.
+    assert.equal(new Date(w.to).toISOString(), '2027-03-25T22:15:00.000Z');
+  });
+  it('covers the last slot of the last day, including its buffer', () => {
+    const w = busyWindow(now, settings);
+    assert.equal(slotCovered(zonedToUtc('2027-03-25', 23 * 60), 60, 15, w), true);
+    assert.equal(slotCovered(zonedToUtc('2027-03-25', 23 * 60), 60, 30, w), false);
+  });
+  it('after midnight a window loaded the day before does not cover the new last day', () => {
+    const old = busyWindow(now, settings);
+    const later = new Date('2027-03-24T22:05:00Z'); // 00:05 on 2027-03-25
+    assert.equal(jerusalemDay(later), '2027-03-25');
+    const newLastDaySlot = zonedToUtc('2027-03-26', 9 * 60);
+    assert.equal(slotCovered(newLastDaySlot, 60, 15, old), false);
+    assert.equal(slotCovered(newLastDaySlot, 60, 15, busyWindow(later, settings)), true);
+  });
+  it('does not cover slots that start before the window', () => {
+    const w = busyWindow(now, settings);
+    assert.equal(slotCovered(new Date(now.getTime() - 60_000), 30, 0, w), false);
   });
 });
 
