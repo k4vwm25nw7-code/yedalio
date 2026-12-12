@@ -224,8 +224,7 @@ function StudentBookings({ userId }: { userId: string }) {
         <Text style={ui.heading}>שיעורים קרובים</Text>
         {upcoming.length === 0 ? <Text style={ui.muted}>אין שיעורים קרובים.</Text> : null}
         {upcoming.map((b) => {
-          const windowHours = b.tutors?.cancel_window_hours ?? 0;
-          const changeable = canStudentCancel(b.starts_at, windowHours, now);
+          const changeable = canStudentCancel(b.starts_at, b.cancel_window_hours, now);
           const contact = b.status === 'confirmed' ? contacts[b.tutor_id] : undefined;
           // The picker shows only while the booking can still be moved (live clock).
           const pickerOpen = changeable && moving?.booking.id === b.id;
@@ -252,7 +251,7 @@ function StudentBookings({ userId }: { userId: string }) {
               </View>
               {changeable ? null : (
                 <Text style={ui.muted}>
-                  אפשר לבטל או להעביר עד {windowHours} שעות לפני השיעור. לשינוי יש לפנות למורה.
+                  אפשר לבטל או להעביר עד {b.cancel_window_hours} שעות לפני השיעור. לשינוי יש לפנות למורה.
                 </Text>
               )}
               {pickerOpen && lessonType ? (

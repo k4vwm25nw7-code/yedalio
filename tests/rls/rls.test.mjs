@@ -679,6 +679,107 @@ describe('cancel/reschedule', () => {
   });
 });
 
+describe('cancel window', () => {
+  it('a student still sees the booking’s cancel window after the tutor is unlisted, and it is enforced', async () => {
+    const [tutor, student] = await Promise.all([
+      makeApprovedTutor({ rules: everyDay(['08:00', '20:00']), settings: { min_notice_hours: 0, cancel_window_hours: 48 } }),
+      makeUser('student'),
+    ]);
+    // Tomorrow 18:00 is 18 to 42 hours away: inside a 48-hour window, outside a zero one.
+    const id = assertBooked(await book(student, tutor.lessonTypes[0].id, at(addDays(today, 1), '18:00')), 'pending');
+    // A later settings change does not move the cutoff of an existing booking.
+    assert.ifError((await tutor.client.from('tutors').update({ cancel_window_hours: 0 }).eq('id', tutor.id)).error);
+    assert.ifError((await adm.client.rpc('admin_set_tutor_status', { p_tutor_id: tutor.id, p_status: 'rejected' })).error);
+
+    const { data, error } = await student.client
+      .from('bookings')
+      .select('id, cancel_window_hours, tutors(display_name, cancel_window_hours)')
+      .eq('id', id)
+      .single();
+    assert.ifError(error);
+    assert.deepEqual(data, { id, cancel_window_hours: 48, tutors: null }, 'cutoff visible, unlisted profile hidden');
+    const late = await setStatus(student, id, 'cancelled');
+    assert.equal(late.error?.code, '42501');
+    assert.match(late.error.message, /cancellation window/);
+    assert.equal(await bookingStatus(id), 'pending');
+  });
+});
+
+describe('lock order', () => {
+  // Booking, rescheduling and lesson type writes all lock the tutor row before
+  // the lesson type row, so racing them never deadlocks (40P01).
+  const ROUNDS = 12;
+  // Six two-hour cells per day from 08:00, starting `base` days ahead.
+  const raceSlot = (base, i, shift = 0) =>
+    at(addDays(today, base + Math.floor(i / 6)), `${String(8 + (i % 6) * 2 + shift).padStart(2, '0')}:00`);
+  const noDeadlock = (r, label) => assert.notEqual(r.error?.code, '40P01', `${label}: deadlock`);
+  let racer, raceStudent;
+
+  before(async () => {
+    [racer, raceStudent] = await Promise.all([
+      makeApprovedTutor({ rules: everyDay(['08:00', '20:00']), settings: { min_notice_hours: 0, buffer_min: 0 } }),
+      makeUser('student'),
+    ]);
+  });
+
+  async function newType(i) {
+    const { data, error } = await racer.client
+      .from('lesson_types')
+      .insert({ tutor_id: racer.id, name: `מרוץ ${i}`, minutes: 60, price_ils: 200 + i })
+      .select('id')
+      .single();
+    assert.ifError(error);
+    return data.id;
+  }
+
+  it('booking races deleting and editing the same lesson type: no deadlock, one consistent outcome', async () => {
+    await Promise.all(
+      Array.from({ length: ROUNDS }, async (_, i) => {
+        const lt = await newType(i);
+        const [booked, edited, deleted] = await Promise.all([
+          book(raceStudent, lt, raceSlot(8, i)),
+          racer.client.from('lesson_types').update({ price_ils: 300 + i }).eq('id', lt),
+          racer.client.from('lesson_types').delete().eq('id', lt).select('id'),
+        ]);
+        for (const [r, label] of [[booked, 'book'], [edited, 'edit'], [deleted, 'delete']]) noDeadlock(r, `round ${i} ${label}`);
+        assert.ifError(edited.error);
+        const { data: rows } = await admin.from('bookings').select('id, lesson_type_id').eq('tutor_id', racer.id).eq('starts_at', raceSlot(8, i));
+        if (booked.error) {
+          assert.ok(
+            booked.error.code === 'P0002' || /slot not available/.test(booked.error.message),
+            `round ${i}: unexpected booking error ${booked.error.code} ${booked.error.message}`,
+          );
+          assert.ifError(deleted.error);
+          assert.deepEqual(rows, [], `round ${i}: a failed booking leaves no row`);
+        } else {
+          assert.equal(deleted.error?.code, '23503', `round ${i}: delete must be refused while the booking uses the type`);
+          assert.deepEqual(rows, [{ id: booked.data.booking_id, lesson_type_id: lt }]);
+        }
+      }),
+    );
+  });
+
+  it('rescheduling races deleting and editing its lesson type: no deadlock, the delete is refused', async () => {
+    await Promise.all(
+      Array.from({ length: ROUNDS }, async (_, i) => {
+        const lt = await newType(100 + i);
+        const id = assertBooked(await book(raceStudent, lt, raceSlot(11, i, 1)), 'pending');
+        const [moved, edited, deleted] = await Promise.all([
+          reschedule(raceStudent, id, raceSlot(11, i)),
+          racer.client.from('lesson_types').update({ name: `מרוץ ${i} ערוך` }).eq('id', lt),
+          racer.client.from('lesson_types').delete().eq('id', lt).select('id'),
+        ]);
+        for (const [r, label] of [[moved, 'reschedule'], [edited, 'edit'], [deleted, 'delete']]) noDeadlock(r, `round ${i} ${label}`);
+        assert.ifError(edited.error);
+        assert.equal(deleted.error?.code, '23503', `round ${i}: delete must be refused`);
+        assert.ifError(moved.error);
+        const { data } = await admin.from('bookings').select('lesson_type_id, status').eq('id', moved.data.booking_id).single();
+        assert.deepEqual(data, { lesson_type_id: lt, status: 'pending' });
+      }),
+    );
+  });
+});
+
 describe('reveal', () => {
   const contact = () => studentC.client.from('tutor_private').select('payment_url, phone, email').eq('tutor_id', tutorA.id);
 
