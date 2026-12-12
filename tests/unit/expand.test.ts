@@ -4,6 +4,8 @@ import { describe, it } from 'node:test';
 import {
   CARD_NAME_FONT_SIZE,
   CARD_AVATAR_SIZE,
+  clearExpandOrigin,
+  EXPAND_ORIGIN_MAX_AGE_MS,
   flightAvatar,
   flightBetween,
   flightName,
@@ -11,8 +13,30 @@ import {
   HERO_NAME_FONT_SIZE,
   isRealRect,
   nameFontScale,
+  peekExpandOrigin,
+  setExpandOrigin,
   type Rect,
 } from '../../src/components/expand.ts';
+
+const tutor = {
+  id: 't-expire',
+  display_name: 'Test',
+  photo_url: null,
+  subjects: [] as string[],
+  levels: [] as string[],
+  regions: [] as string[],
+  online: true,
+  in_person: false,
+  price_ils: 100,
+  status: 'approved' as const,
+  bio: '',
+  auto_confirm: false,
+  cancel_window_hours: 24,
+  min_notice_hours: 0,
+  horizon_days: 30,
+  buffer_min: 0,
+  is_demo: false,
+};
 
 describe('isRealRect', () => {
   it('rejects null and zero-size rects', () => {
@@ -24,6 +48,33 @@ describe('isRealRect', () => {
 
   it('accepts positive width and height', () => {
     assert.equal(isRealRect({ x: 297, y: 420, width: 60, height: 60 }), true);
+  });
+});
+
+describe('peekExpandOrigin expiry', () => {
+  it('ignores origins older than EXPAND_ORIGIN_MAX_AGE_MS', () => {
+    clearExpandOrigin();
+    const avatar: Rect = { x: 1, y: 2, width: 60, height: 60 };
+    const name: Rect = { x: 1, y: 70, width: 100, height: 26 };
+    setExpandOrigin({
+      tutor,
+      avatar,
+      name,
+      setAt: Date.now() - EXPAND_ORIGIN_MAX_AGE_MS - 1,
+    });
+    assert.equal(peekExpandOrigin(tutor.id), null);
+    assert.equal(peekExpandOrigin(tutor.id), null);
+  });
+
+  it('returns fresh origins for matching tutor id', () => {
+    clearExpandOrigin();
+    const avatar: Rect = { x: 1, y: 2, width: 60, height: 60 };
+    const name: Rect = { x: 1, y: 70, width: 100, height: 26 };
+    setExpandOrigin({ tutor, avatar, name, setAt: Date.now() });
+    const peeked = peekExpandOrigin(tutor.id);
+    assert.ok(peeked);
+    assert.equal(peeked!.avatar.x, avatar.x);
+    clearExpandOrigin();
   });
 });
 

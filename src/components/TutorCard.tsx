@@ -1,4 +1,4 @@
-import { Link, router } from 'expo-router';
+import { Link } from 'expo-router';
 import { useRef, type ComponentRef } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -35,7 +35,6 @@ export function TutorCard({ tutor, index = 0 }: { tutor: Tutor; index?: number }
   // Measured on press-in, before the link navigates, so the profile can grow
   // its avatar and name out of this card.
   function captureOrigin() {
-    router.prefetch({ pathname: '/tutor', params: { id: tutor.id } });
     const avatar = rectOf(avatarRef.current);
     const name = rectOf(nameRef.current);
     if (avatar && name) setExpandOrigin({ tutor, avatar, name });

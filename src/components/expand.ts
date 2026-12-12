@@ -5,7 +5,10 @@ import type { Tutor } from '@/lib/domain';
 // them. Nothing is stored for deep links, so those render without motion.
 
 export type Rect = { x: number; y: number; width: number; height: number };
-export type ExpandOrigin = { tutor: Tutor; avatar: Rect; name: Rect };
+export type ExpandOrigin = { tutor: Tutor; avatar: Rect; name: Rect; setAt: number };
+
+/** Press-in without navigation leaves a stale origin; peek drops these. */
+export const EXPAND_ORIGIN_MAX_AGE_MS = 2000;
 
 // Keep in sync with type.heading / type.title in theme.ts (tests assert parity).
 export const CARD_NAME_FONT_SIZE = 18;
@@ -15,13 +18,18 @@ export const HERO_AVATAR_SIZE = 104;
 
 let origin: ExpandOrigin | null = null;
 
-export function setExpandOrigin(next: ExpandOrigin) {
-  origin = next;
+export function setExpandOrigin(next: Omit<ExpandOrigin, 'setAt'> & { setAt?: number }) {
+  origin = { ...next, setAt: next.setAt ?? Date.now() };
 }
 
 // Read without consuming, so it is safe during render.
 export function peekExpandOrigin(tutorId: string | undefined): ExpandOrigin | null {
-  return origin && origin.tutor.id === tutorId ? origin : null;
+  if (!origin || origin.tutor.id !== tutorId) return null;
+  if (Date.now() - origin.setAt > EXPAND_ORIGIN_MAX_AGE_MS) {
+    origin = null;
+    return null;
+  }
+  return origin;
 }
 
 export function clearExpandOrigin() {

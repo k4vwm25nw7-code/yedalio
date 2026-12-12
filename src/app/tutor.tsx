@@ -263,7 +263,12 @@ function TutorProfile({ id }: { id?: string }) {
   const [bookingOpen, setBookingOpen] = useState(false);
   const [typeId, setTypeId] = useState<string | null>(null);
 
-  const expandOrigin = useMemo(() => (id ? peekExpandOrigin(id) : null), [id]);
+  const [expandOrigin] = useState(() => {
+    if (!id) return null;
+    const captured = peekExpandOrigin(id);
+    clearExpandOrigin();
+    return captured;
+  });
   const reduce = useReducedMotion();
   const hasExpand = expandOrigin !== null;
   const { top, bottom } = useSafeAreaInsets();
@@ -356,8 +361,8 @@ function TutorProfile({ id }: { id?: string }) {
     scrollY.value = e.contentOffset.y;
   });
   const finishBack = useCallback(() => {
-    clearExpandOrigin();
-    router.back();
+    if (router.canGoBack()) router.back();
+    else router.replace('/');
   }, []);
 
   function onHeroPieceLayout() {
@@ -429,7 +434,8 @@ function TutorProfile({ id }: { id?: string }) {
 
   function goBack() {
     if (hasExpand) {
-      runOnUI(animateExpandOut)(expandProgress, reduce, finishBack);
+      const scrolled = scrollY.value > 0;
+      runOnUI(animateExpandOut)(expandProgress, reduce || scrolled, finishBack);
       return;
     }
     finishBack();
@@ -439,7 +445,11 @@ function TutorProfile({ id }: { id?: string }) {
     return (
       <View style={styles.screen}>
         <View style={[styles.topBar, { paddingTop: top, height: top + BAR_HEIGHT }]}>
-          <PressableScale accessibilityRole="button" accessibilityLabel="חזרה" onPress={() => router.back()} style={styles.back}>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel="חזרה"
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+            style={styles.back}>
             <Text style={styles.backGlyph}>›</Text>
           </PressableScale>
           <NavMenu />
