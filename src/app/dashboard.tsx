@@ -122,7 +122,7 @@ function TutorDashboard({ userId }: { userId: string }) {
               disabled={busyId === b.id}
             />
           ) : null}
-          {upcoming && canTransition(b.status, 'cancelled') ? (
+          {full && canTransition(b.status, 'cancelled') ? (
             <Button title="ביטול" variant="danger" onPress={() => respond(b.id, 'cancelled')} disabled={busyId === b.id} />
           ) : null}
           {movable && lessonType ? (

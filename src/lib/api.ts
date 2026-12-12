@@ -218,12 +218,20 @@ export async function addLessonType(input: Omit<LessonType, 'id'>): Promise<void
   check(await getSupabase().from('lesson_types').insert(input));
 }
 
+export async function updateLessonType(id: string, patch: Pick<LessonType, 'name' | 'minutes' | 'price_ils'>): Promise<void> {
+  check(await getSupabase().from('lesson_types').update(patch).eq('id', id));
+}
+
 export async function deleteLessonType(id: string): Promise<void> {
   check(await getSupabase().from('lesson_types').delete().eq('id', id));
 }
 
 export async function addRule(input: Omit<AvailabilityRule, 'id'>): Promise<void> {
   check(await getSupabase().from('availability_rules').insert(input));
+}
+
+export async function updateRule(id: string, patch: Pick<AvailabilityRule, 'weekday' | 'start_min' | 'end_min'>): Promise<void> {
+  check(await getSupabase().from('availability_rules').update(patch).eq('id', id));
 }
 
 export async function deleteRule(id: string): Promise<void> {
@@ -234,6 +242,10 @@ export async function addTimeOff(input: Omit<TimeOff, 'id'>): Promise<void> {
   check(await getSupabase().from('time_off').insert(input));
 }
 
+export async function updateTimeOff(id: string, patch: Pick<TimeOff, 'first_day' | 'last_day'>): Promise<void> {
+  check(await getSupabase().from('time_off').update(patch).eq('id', id));
+}
+
 export async function deleteTimeOff(id: string): Promise<void> {
   check(await getSupabase().from('time_off').delete().eq('id', id));
 }
@@ -242,12 +254,21 @@ export async function saveSettings(tutorId: string, settings: TutorSettings): Pr
   check(await getSupabase().from('tutors').update(settings).eq('id', tutorId));
 }
 
-// Blocked ranges of the tutor's active bookings between two instants.
+// Blocked ranges of the tutor's active bookings between two instants. Pages
+// until an empty page so the API row cap cannot hide busy time; active ranges
+// never overlap, so busy_from alone gives a stable order.
 export async function getBusy(tutorId: string, from: Date, to: Date): Promise<BusyRange[]> {
-  const rows = check<{ busy_from: string; busy_to: string }[]>(
-    await getSupabase().rpc('tutor_busy', { p_tutor: tutorId, p_from: from.toISOString(), p_to: to.toISOString() }),
-  );
-  return rows.map((r) => ({ start: r.busy_from, end: r.busy_to }));
+  const all: BusyRange[] = [];
+  for (;;) {
+    const page = check<{ busy_from: string; busy_to: string }[]>(
+      await getSupabase()
+        .rpc('tutor_busy', { p_tutor: tutorId, p_from: from.toISOString(), p_to: to.toISOString() })
+        .order('busy_from', { ascending: true })
+        .range(all.length, all.length + PAGE_SIZE - 1),
+    );
+    if (page.length === 0) return all;
+    all.push(...page.map((r) => ({ start: r.busy_from, end: r.busy_to })));
+  }
 }
 
 export async function bookSlot(lessonTypeId: string, startsAt: string, note: string): Promise<BookingResult> {

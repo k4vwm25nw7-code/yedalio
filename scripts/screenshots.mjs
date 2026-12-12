@@ -412,7 +412,10 @@ async function serveFixtures(cdp, demos, fx, { adm, student, tutor }) {
       }
     }
     if (request.method === 'POST') {
-      if (pathname === '/rest/v1/rpc/tutor_busy') rows = fx.busy;
+      // Paged like the tutors list, with an emulated API cap of 3 rows.
+      if (pathname === '/rest/v1/rpc/tutor_busy') {
+        rows = fx.busy.slice(offset, offset + Math.min(3, Number(params.get('limit') ?? 3)));
+      }
       if (pathname === '/rest/v1/rpc/tutors_available_on') rows = fx.availableOnSearchDay;
       if (pathname === '/rest/v1/rpc/my_reviewed_tutors') rows = [];
     }

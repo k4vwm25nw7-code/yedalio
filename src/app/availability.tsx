@@ -17,6 +17,9 @@ import {
   getCalendar,
   getTutor,
   saveSettings,
+  updateLessonType,
+  updateRule,
+  updateTimeOff,
   type Calendar,
 } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -28,10 +31,16 @@ import {
   SETTINGS_LIMITS,
   validateSettings,
   WEEKDAYS,
+  type AvailabilityRule,
+  type LessonType,
   type NumericSetting,
+  type TimeOff,
   type Tutor,
   type TutorSettings,
 } from '@/lib/domain';
+
+// lesson_types.price_ils is a Postgres integer; any positive value is valid (as in v1).
+const MAX_PRICE_ILS = 2147483647;
 
 export default function AvailabilityScreen() {
   const { session, loading } = useAuth();
@@ -52,6 +61,7 @@ const fetchData = async (userId: string): Promise<Data> => {
 function saveError(e: unknown): string {
   const message = e instanceof Error ? e.message : '';
   if (/availability_rules_no_overlap/.test(message)) return 'הטווח חופף לטווח קיים באותו יום.';
+  if (/used by an upcoming booking/.test(message)) return 'יש שיעורים קרובים מסוג זה, ולכן אי אפשר למחוק אותו. אפשר לערוך אותו.';
   return 'השמירה נכשלה. בדקו את הערכים ונסו שוב.';
 }
 
@@ -60,6 +70,24 @@ function RemoveButton({ label, onPress }: { label: string; onPress: () => void }
     <Pressable accessibilityRole="button" accessibilityLabel={`מחיקת ${label}`} onPress={onPress} hitSlop={8}>
       <Text style={styles.remove}>✕</Text>
     </Pressable>
+  );
+}
+
+function EditButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`עריכת ${label}`} onPress={onPress} hitSlop={8}>
+      <Text style={styles.edit}>✎</Text>
+    </Pressable>
+  );
+}
+
+// Add/save button, plus a cancel button while editing an existing row.
+function FormButtons({ editing, onSubmit, onCancel }: { editing: boolean; onSubmit: () => void; onCancel: () => void }) {
+  return (
+    <View style={ui.row}>
+      <Button title={editing ? 'שמירה' : 'הוספה'} variant="secondary" onPress={onSubmit} />
+      {editing ? <Button title="ביטול עריכה" variant="secondary" onPress={onCancel} /> : null}
+    </View>
   );
 }
 
@@ -124,9 +152,18 @@ function WeeklyHours({ userId, calendar, run }: SectionProps) {
   const [weekday, setWeekday] = useState(0);
   const [from, setFrom] = useState('16:00');
   const [to, setTo] = useState('20:00');
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [invalid, setInvalid] = useState<string | null>(null);
 
-  async function add() {
+  function edit(r: AvailabilityRule) {
+    setEditingId(r.id);
+    setWeekday(r.weekday);
+    setFrom(formatTimeOfDay(r.start_min));
+    setTo(formatTimeOfDay(r.end_min));
+    setInvalid(null);
+  }
+
+  async function submit() {
     const start = parseTimeOfDay(from);
     const end = parseTimeOfDay(to);
     if (start === null || end === null) {
@@ -138,7 +175,9 @@ function WeeklyHours({ userId, calendar, run }: SectionProps) {
       return;
     }
     setInvalid(null);
-    await run(() => addRule({ tutor_id: userId, weekday, start_min: start, end_min: end }));
+    const range = { weekday, start_min: start, end_min: end };
+    const saved = await run(() => (editingId ? updateRule(editingId, range) : addRule({ tutor_id: userId, ...range })));
+    if (saved) setEditingId(null);
   }
 
   return (
@@ -157,6 +196,7 @@ function WeeklyHours({ userId, calendar, run }: SectionProps) {
                   <Text style={styles.pillText}>
                     {formatTimeOfDay(r.start_min)}–{formatTimeOfDay(r.end_min)}
                   </Text>
+                  <EditButton label="טווח" onPress={() => edit(r)} />
                   <RemoveButton label="טווח" onPress={() => run(() => deleteRule(r.id))} />
                 </View>
               ))}
@@ -165,7 +205,7 @@ function WeeklyHours({ userId, calendar, run }: SectionProps) {
         );
       })}
       <View style={ui.card}>
-        <Text style={styles.label}>הוספת טווח</Text>
+        <Text style={styles.label}>{editingId ? 'עריכת טווח' : 'הוספת טווח'}</Text>
         <View style={ui.row}>
           {WEEKDAYS.map((name, day) => (
             <Chip key={name} label={name} selected={weekday === day} onPress={() => setWeekday(day)} />
@@ -180,7 +220,7 @@ function WeeklyHours({ userId, calendar, run }: SectionProps) {
           </View>
         </View>
         {invalid ? <Text style={ui.error}>{invalid}</Text> : null}
-        <Button title="הוספה" variant="secondary" onPress={add} />
+        <FormButtons editing={editingId !== null} onSubmit={submit} onCancel={() => setEditingId(null)} />
       </View>
     </View>
   );
@@ -190,22 +230,38 @@ function LessonTypes({ userId, calendar, run }: SectionProps) {
   const [name, setName] = useState('');
   const [minutes, setMinutes] = useState(60);
   const [price, setPrice] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [invalid, setInvalid] = useState<string | null>(null);
 
-  async function add() {
+  function edit(t: LessonType) {
+    setEditingId(t.id);
+    setName(t.name);
+    setMinutes(t.minutes);
+    setPrice(String(t.price_ils));
+    setInvalid(null);
+  }
+
+  function reset() {
+    setEditingId(null);
+    setName('');
+    setPrice('');
+  }
+
+  async function submit() {
     if (!name.trim()) {
       setInvalid('יש לתת שם לסוג השיעור');
       return;
     }
-    if (!/^\d+$/.test(price) || Number(price) < 1 || Number(price) > 100000) {
+    if (!/^\d+$/.test(price) || Number(price) < 1 || Number(price) > MAX_PRICE_ILS) {
       setInvalid('יש להזין מחיר בשקלים, במספר שלם');
       return;
     }
     setInvalid(null);
-    if (await run(() => addLessonType({ tutor_id: userId, name: name.trim(), minutes, price_ils: Number(price) }))) {
-      setName('');
-      setPrice('');
-    }
+    const values = { name: name.trim(), minutes, price_ils: Number(price) };
+    const saved = await run(() =>
+      editingId ? updateLessonType(editingId, values) : addLessonType({ tutor_id: userId, ...values }),
+    );
+    if (saved) reset();
   }
 
   return (
@@ -219,11 +275,14 @@ function LessonTypes({ userId, calendar, run }: SectionProps) {
           <Text style={ui.text}>
             {t.name} · {t.minutes} דקות · ₪{t.price_ils}
           </Text>
-          <RemoveButton label={t.name} onPress={() => run(() => deleteLessonType(t.id))} />
+          <View style={ui.row}>
+            <EditButton label={t.name} onPress={() => edit(t)} />
+            <RemoveButton label={t.name} onPress={() => run(() => deleteLessonType(t.id))} />
+          </View>
         </View>
       ))}
       <View style={ui.card}>
-        <Text style={styles.label}>הוספת סוג שיעור</Text>
+        <Text style={styles.label}>{editingId ? 'עריכת סוג שיעור' : 'הוספת סוג שיעור'}</Text>
         <Field label="שם" value={name} onChangeText={setName} maxLength={60} placeholder="שיעור פרטי" />
         <Text style={styles.label}>משך (דקות)</Text>
         <View style={ui.row}>
@@ -233,7 +292,7 @@ function LessonTypes({ userId, calendar, run }: SectionProps) {
         </View>
         <Field label="מחיר (₪)" value={price} onChangeText={setPrice} inputMode="numeric" />
         {invalid ? <Text style={ui.error}>{invalid}</Text> : null}
-        <Button title="הוספה" variant="secondary" onPress={add} />
+        <FormButtons editing={editingId !== null} onSubmit={submit} onCancel={reset} />
       </View>
     </View>
   );
@@ -242,9 +301,23 @@ function LessonTypes({ userId, calendar, run }: SectionProps) {
 function DaysOff({ userId, calendar, run }: SectionProps) {
   const [first, setFirst] = useState('');
   const [last, setLast] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [invalid, setInvalid] = useState<string | null>(null);
 
-  async function add() {
+  function edit(t: TimeOff) {
+    setEditingId(t.id);
+    setFirst(t.first_day);
+    setLast(t.last_day === t.first_day ? '' : t.last_day);
+    setInvalid(null);
+  }
+
+  function reset() {
+    setEditingId(null);
+    setFirst('');
+    setLast('');
+  }
+
+  async function submit() {
     const firstDay = parseDay(first);
     const lastDay = last.trim() ? parseDay(last) : firstDay;
     if (!firstDay || !lastDay) {
@@ -256,10 +329,9 @@ function DaysOff({ userId, calendar, run }: SectionProps) {
       return;
     }
     setInvalid(null);
-    if (await run(() => addTimeOff({ tutor_id: userId, first_day: firstDay, last_day: lastDay }))) {
-      setFirst('');
-      setLast('');
-    }
+    const range = { first_day: firstDay, last_day: lastDay };
+    const saved = await run(() => (editingId ? updateTimeOff(editingId, range) : addTimeOff({ tutor_id: userId, ...range })));
+    if (saved) reset();
   }
 
   return (
@@ -269,7 +341,10 @@ function DaysOff({ userId, calendar, run }: SectionProps) {
       {calendar.timeOff.map((t) => (
         <View key={t.id} style={[ui.card, styles.line]}>
           <Text style={ui.text}>{t.first_day === t.last_day ? t.first_day : `${t.first_day} – ${t.last_day}`}</Text>
-          <RemoveButton label="ימי חופש" onPress={() => run(() => deleteTimeOff(t.id))} />
+          <View style={ui.row}>
+            <EditButton label="ימי חופש" onPress={() => edit(t)} />
+            <RemoveButton label="ימי חופש" onPress={() => run(() => deleteTimeOff(t.id))} />
+          </View>
         </View>
       ))}
       <View style={ui.card}>
@@ -288,7 +363,7 @@ function DaysOff({ userId, calendar, run }: SectionProps) {
           </View>
         </View>
         {invalid ? <Text style={ui.error}>{invalid}</Text> : null}
-        <Button title="הוספה" variant="secondary" onPress={add} />
+        <FormButtons editing={editingId !== null} onSubmit={submit} onCancel={reset} />
       </View>
     </View>
   );
@@ -380,5 +455,6 @@ const styles = StyleSheet.create({
   pillText: { fontSize: 14, color: colors.text, writingDirection: 'ltr' },
   line: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   remove: { fontSize: 16, color: colors.danger, paddingHorizontal: 4 },
+  edit: { fontSize: 16, color: colors.primary, paddingHorizontal: 4 },
   ltr: { textAlign: 'left' },
 });

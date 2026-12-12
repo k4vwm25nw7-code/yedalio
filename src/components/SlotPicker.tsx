@@ -25,7 +25,8 @@ type Props = {
   lessonType: LessonType;
   rules: AvailabilityRule[];
   timeOff: TimeOff[];
-  // When rescheduling: the booking being moved does not block its own slots.
+  // When rescheduling: the booking being moved does not block its own slots,
+  // and its current start is not offered (moving there would change nothing).
   excludeStart?: string;
   onSelect: (startsAt: string) => void;
 };
@@ -56,7 +57,7 @@ export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excl
 
   const days = useMemo(() => {
     if (!loaded) return [];
-    const busy = loaded.busy.filter((b) => b.start !== excludeStart);
+    const busy = loaded.busy.filter((b) => excludeStart === undefined || Date.parse(b.start) !== Date.parse(excludeStart));
     const today = jerusalemDay(loaded.now);
     return Array.from({ length: settings.horizon_days }, (_, i) => {
       const day = addDays(today, i);
@@ -68,7 +69,7 @@ export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excl
         timeOff,
         busy,
         settings,
-      });
+      }).filter((slot) => excludeStart === undefined || slot.getTime() !== Date.parse(excludeStart));
       return { day, slots };
     });
   }, [loaded, excludeStart, lessonType.minutes, rules, timeOff, settings]);
