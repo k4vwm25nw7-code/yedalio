@@ -43,7 +43,7 @@ react-native-reanimated 4 + react-native-gesture-handler (both already installed
 | 2 | Filters move from a wall of 5 chip rows into a "סינון" bottom sheet; a single quick subject row stays visible, active-filter count on the button | Very high (first screen becomes clean) | M |
 | 3 | Tutor card redesign: gradient monogram avatar (or photo), name, subjects, price as a large number, rating/mode badges; press-scale and haptic; staggered entrance | High | S |
 | 4 | Card expands into the profile (shared-element style): avatar and name fly to the profile hero, rest fades in | High (the "wow") | M |
-| 5 | Profile: collapsing hero with parallax, info as compact chips instead of label/value lines, sticky bottom CTA with price that opens a booking sheet (lesson type + day + slot) | High | M |
+| 5 | Profile: collapsing hero with parallax, subjects as hero chips, remaining facts (levels, regions, mode) as one tidy "פרטים" card of label/value rows, sticky bottom CTA with price that opens a booking sheet (lesson type + day + slot) | High | M |
 | 6 | Skeleton shimmer cards that match the real card instead of the spinner | Medium | S |
 | 7 | Depth system: indigo-tinted layered shadows, 1 px light inner border, glass only on floating chrome (header, CTA, sheet) | Medium | S |
 | 8 | Empty/error states with the book-and-sparkle mark gently floating, one clear action | Medium | S |
