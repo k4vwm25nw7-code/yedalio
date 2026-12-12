@@ -282,7 +282,10 @@ const REVIEWS = [
 function buildFixtures(demos, demoCalendar, { tutor }) {
   const now = new Date();
   const today = jerusalemDay(now);
-  const weekStart = addDays(today, -weekdayOf(today));
+  // On Friday and Saturday the rest of the week is past, so the lessons go in
+  // next week and the dashboard shot moves forward one week.
+  const nextWeek = weekdayOf(today) >= 5;
+  const weekStart = addDays(today, -weekdayOf(today) + (nextWeek ? 7 : 0));
   const lessonTypes = [
     { id: fixtureId(11), tutor_id: tutor.id, name: 'שיעור קצר', minutes: 45, price_ils: 100 },
     { id: fixtureId(12), tutor_id: tutor.id, name: 'שיעור פרטי', minutes: 60, price_ils: 120 },
@@ -338,6 +341,8 @@ function buildFixtures(demos, demoCalendar, { tutor }) {
   if (bookable.length === 0) throw new Error('The demo tutor has no free slots; run npm run seed');
   return {
     today,
+    nextWeek,
+    weekStart,
     demo,
     demoCalendar,
     dashboardTutor: fixtureTutor(tutor.id, FIXTURE_TUTOR_NAME, 'approved'),
@@ -585,6 +590,8 @@ try {
     fx.searchDay === addDays(fx.today, 1)
       ? `מחר ${searchDate}/${searchMonth}`
       : `יום ${WEEKDAYS[weekdayOf(fx.searchDay)]} ${searchDate}/${searchMonth}`;
+  const [, weekEndMonth, weekEndDate] = addDays(fx.weekStart, 6).split('-').map(Number);
+  const weekEndLabel = `${weekEndDate}/${weekEndMonth}`;
   await shoot(cdp, '1-browse', { path: '', waitFor: ['נמצאו 9 מורים', ...demos.map((row) => row.display_name)] });
   await shoot(cdp, '2-tutor-profile', { path: `tutor?id=${demo.id}`, waitFor: [demo.display_name, '₪', 'ביקורות'] });
   await shoot(cdp, 'v2-tutor-slots', {
@@ -601,7 +608,11 @@ try {
     path: 'dashboard',
     session: tutor.session,
     waitFor: ['לוח מורה', 'הפרופיל מאושר ומוצג בחיפוש.', 'שבוע'],
-    before: () => scrollTo(cdp, 'שבוע'),
+    before: async () => {
+      if (fx.nextWeek) await tap(cdp, 'הבא');
+      await scrollTo(cdp, 'שבוע');
+    },
+    waitAfter: [weekEndLabel],
   });
   await shoot(cdp, 'v2-availability', {
     path: 'availability',
