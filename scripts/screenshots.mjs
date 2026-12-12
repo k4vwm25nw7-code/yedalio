@@ -225,8 +225,24 @@ async function scrollTo(cdp, text) {
   if (!found) throw new Error(`Nothing to scroll to: ${text}`);
 }
 
+const VIEWPORT = { width: 390, height: 844, deviceScaleFactor: 2, mobile: true };
+
+// Grows the viewport to the page's full height (header plus the whole
+// scrolled content), so one shot can show more than a phone screen.
+async function growToContent(cdp) {
+  const height = await cdp.eval(`(() => {
+    const scroller = [...document.querySelectorAll('body *')]
+      .filter((e) => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY !== 'visible')
+      .sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+    if (!scroller) return document.documentElement.scrollHeight;
+    return Math.ceil(scroller.getBoundingClientRect().top + scroller.scrollHeight);
+  })()`);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { ...VIEWPORT, height: Math.max(VIEWPORT.height, height) });
+}
+
 // before: optional async step after waitFor (tap, scroll), then waitAfter.
-async function shoot(cdp, name, { path, session, waitFor, before, waitAfter = [] }) {
+// fullHeight: capture the whole page instead of one phone screen.
+async function shoot(cdp, name, { path, session, waitFor, before, waitAfter = [], fullHeight = false }) {
   await navigate(cdp, '');
   await waitForText(cdp, ['ידעליו']);
   // The origin check runs in the same evaluation as the write, so a redirect
@@ -244,8 +260,10 @@ async function shoot(cdp, name, { path, session, waitFor, before, waitAfter = []
     await before();
     await waitForText(cdp, waitAfter);
   }
+  if (fullHeight) await growToContent(cdp);
   await sleep(500, undefined, { signal });
   const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  if (fullHeight) await cdp.send('Emulation.setDeviceMetricsOverride', VIEWPORT);
   const file = join(args.out, `${name}.png`);
   writeFileSync(file, Buffer.from(data, 'base64'));
   console.log(`wrote ${file}`);
@@ -526,12 +544,7 @@ try {
   const { adm, student, tutor } = users;
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
-  await cdp.send('Emulation.setDeviceMetricsOverride', {
-    width: 390,
-    height: 844,
-    deviceScaleFactor: 2,
-    mobile: true,
-  });
+  await cdp.send('Emulation.setDeviceMetricsOverride', VIEWPORT);
 
   const fx = buildFixtures(demos, demoCalendar, users);
   await serveFixtures(cdp, demos, fx, users);
@@ -559,11 +572,12 @@ try {
     path: 'dashboard',
     session: tutor.session,
     waitFor: ['לוח מורה', 'הפרופיל מאושר ומוצג בחיפוש.', 'שבוע'],
+    // The pending strip sits above the week grid; show both without scrolling.
     before: async () => {
       if (fx.nextWeek) await tap(cdp, 'הבא');
-      await scrollTo(cdp, 'שבוע');
     },
-    waitAfter: [weekEndLabel],
+    waitAfter: [weekEndLabel, 'ממתינות לאישור'],
+    fullHeight: true,
   });
   await shoot(cdp, 'v2-availability', {
     path: 'availability',
