@@ -18,8 +18,9 @@ export const DEFAULT_TUTOR = {
   regions: ['מרכז'],
   online: true,
   in_person: false,
-  price_ils: 120,
 };
+
+export const TUTOR_PRIVATE = { payment_url: 'https://payboxapp.com/test', phone: '050-1234567', email: 'tutor@example.com' };
 
 // role: 'student' | 'tutor' | 'admin'. Tutors sign up through their own
 // client (so they start pending) and get no private data yet.
@@ -66,4 +67,37 @@ export async function cleanup() {
     else created.delete(id);
   }
   if (failures.length) throw new Error(`Failed to delete test users:\n${failures.join('\n')}`);
+}
+
+function assertOk({ error }, what) {
+  if (error) throw new Error(`${what}: ${error.message}`);
+}
+
+// An approved tutor with private data and a calendar. Settings, lesson types,
+// weekly ranges and days off are written by the tutor's own client (through
+// RLS and column grants); only the approval uses the service role.
+// rules: [{ weekday, start_min, end_min }], timeOff: [{ first_day, last_day }].
+export async function makeApprovedTutor({
+  rules = [],
+  settings = {},
+  lessonTypes = [{ name: 'שיעור', minutes: 60, price_ils: 120 }],
+  timeOff = [],
+} = {}) {
+  const tutor = await makeUser('tutor');
+  const { id, client } = tutor;
+  assertOk(await client.from('tutor_private').insert({ tutor_id: id, ...TUTOR_PRIVATE }), 'tutor_private');
+  assertOk(await admin.from('tutors').update({ status: 'approved' }).eq('id', id), 'approve');
+  if (Object.keys(settings).length) assertOk(await client.from('tutors').update(settings).eq('id', id), 'settings');
+  const types = await client
+    .from('lesson_types')
+    .insert(lessonTypes.map((t) => ({ tutor_id: id, ...t })))
+    .select('id, minutes');
+  assertOk(types, 'lesson_types');
+  if (rules.length) {
+    assertOk(await client.from('availability_rules').insert(rules.map((r) => ({ tutor_id: id, ...r }))), 'rules');
+  }
+  if (timeOff.length) {
+    assertOk(await client.from('time_off').insert(timeOff.map((t) => ({ tutor_id: id, ...t }))), 'time_off');
+  }
+  return { ...tutor, lessonTypes: types.data };
 }

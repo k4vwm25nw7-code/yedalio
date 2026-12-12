@@ -2,11 +2,12 @@ This is an Expo/React Native mobile application. Prioritize mobile-first pattern
 
 ## Project: Yedalio (ידעליו)
 
-Marketplace connecting Israeli students/parents with private tutors. Hebrew-first RTL, mobile-first web PWA served from GitHub Pages at `/yedalio/`.
+Marketplace connecting Israeli students/parents with private tutors. Hebrew-first RTL, mobile-first web PWA served from GitHub Pages at `/yedalio/`. Since v2 each tutor has a calendar (weekly hours, days off, lesson types, booking rules) and students book open slots themselves.
 
 - **Stack:** Expo SDK 58 + expo-router, web target only (static export, `experiments.baseUrl: "/yedalio"`), `@supabase/supabase-js` against project `splafkvueovbfavyllfd`. Plain RN components + `StyleSheet`; no UI kit.
-- **Layout:** routes in `src/app/` (query params like `tutor?id=`, no dynamic segments); UI pieces in `src/components/`; `src/lib/domain.ts` is the only home for regions/levels/subjects, the payment host allow-list and pure rules (keep it import-free so `node --test` can load it); `src/lib/api.ts` holds every Supabase query; SQL in `supabase/migrations/NNNN_name.sql`.
+- **Layout:** routes in `src/app/` (query params like `tutor?id=`, no dynamic segments); UI pieces in `src/components/`; `src/lib/domain.ts` is the only home for regions/levels/subjects, the payment host allow-list and pure rules, including Israel-time helpers and `computeSlots` (keep it import-free so `node --test` and `test:rls` can load it); `src/lib/format.ts` formats Hebrew dates and times; `src/lib/api.ts` holds every Supabase query; SQL in `supabase/migrations/NNNN_name.sql`.
 - **Language:** code, comments and commits in English; all UI copy in Hebrew.
+- **Time:** every time is Asia/Jerusalem (`Intl`, no date library). Days are `YYYY-MM-DD` strings, times of day are minutes from local midnight. Weekly ranges are 06:00-24:00 on a 15-minute grid, so they never touch the 02:00 clock change. Wrap time ranges shown in Hebrew text in `formatTimeRange` (LTR isolate), or bidi swaps the two times.
 
 ## Expo has changed — do not trust your training data
 
@@ -36,11 +37,11 @@ npm test                 # unit tests (node --test, tests/unit/*.test.ts)
 npm run test:rls         # RLS tests against the LIVE project (needs key file + SUPABASE_ACCESS_TOKEN)
 npm run build:web        # expo export -p web, then dist/index.html -> dist/404.html
 npm run db:apply         # apply new supabase/migrations/*.sql via the Management API
-npm run seed             # idempotent: 9 approved demo tutors (no email sent)
+npm run seed             # idempotent: 9 approved demo tutors with lesson types and weekly hours (no email sent)
 npm run check-secrets    # secret scan of the git index; also the pre-push hook
 bash scripts/check-secrets.sh --self-test
 node scripts/make-admin.mjs <email>
-node scripts/screenshots.mjs --url http://localhost:3000/yedalio/   # 5 PNGs to /workspace/apps/yedalio-screens/
+node scripts/screenshots.mjs --url http://localhost:3000/yedalio/   # 8 PNGs (3 v1 names + 5 v2-*) to /workspace/apps/yedalio-screens/
 ```
 
 Run lint and typecheck before declaring any task done.
@@ -48,11 +49,16 @@ Run lint and typecheck before declaring any task done.
 ## Database and RLS rules
 
 - RLS is enabled on **every** table. A new table ships with RLS on, policies, and explicit column grants in the same migration.
-- `anon`/`authenticated` get `revoke all` first, then only the columns they need. Never grant update on `profiles.role`, `tutors.status`, `tutors.is_demo` or `bookings` columns other than `status`.
+- `anon`/`authenticated` get `revoke all` first, then only the columns they need. Never grant update on `profiles.role`, `tutors.status`, `tutors.is_demo` or `tutors.price_ils` (a trigger keeps it equal to the cheapest lesson type).
 - Roles and tutor status change only through `admin_set_role` / `admin_set_tutor_status` (security definer, `set search_path = ''`, checks `is_admin()`, execute revoked from `anon`).
 - Every `security definer` function sets `search_path = ''` and uses schema-qualified names.
-- Tutor payment link and contact live in `tutor_private`, readable only by the tutor, admins, and students with an accepted booking with that tutor.
-- Booking status moves only `requested -> accepted | declined`, by the booking's tutor or an admin (enforced by trigger and policy).
+- Tutor payment link and contact live in `tutor_private`, readable only by the tutor, admins, and students with a **confirmed** booking with that tutor.
+- Bookings are written **only via RPC**: `book_slot`, `set_booking_status`, `reschedule_booking` (security definer, execute revoked from `anon`). `authenticated` has no insert or update grant on `bookings`.
+- Status moves `pending -> confirmed | declined | cancelled` and `confirmed -> cancelled` (trigger `bookings_guard`). Only the booking's tutor or an admin confirms or declines; they can always cancel. The student cancels or reschedules only while `now() < starts_at - tutors.cancel_window_hours`.
+- `bookings_no_overlap` (btree_gist exclusion on `tutor_id` and `blocked = [starts_at, ends_at + buffer)`, for pending and confirmed rows) makes double booking impossible. `create_booking` locks the tutor row (`for no key update`) before its free-slot check, so concurrent losers get `slot not available` (22023), never a deadlock; the constraint (`23P01`) is the backstop.
+- Calendar and booking-settings writes need ownership **and** the current `tutor` role (`is_tutor()`), so a demoted tutor is read-only. A lesson type used by an upcoming pending/confirmed booking cannot be deleted (edit it in place); the seed updates demo lesson types in place to keep their ids.
+- `free_slots_at` is the only server slot generator (service_role only; RPCs pass `now()`); `computeSlots` in `domain.ts` must stay identical. Change both together; the parity tests in `test:rls` catch drift.
+- `tutor_busy` returns blocked ranges only, never who booked. `reviews.student_id` is never granted for select; students learn what they reviewed through `my_reviewed_tutors()`.
 - Never edit an applied migration; add a new numbered file and run `npm run db:apply`. Every policy change needs a matching case in `tests/rls/rls.test.mjs`.
 
 ## Secrets
@@ -60,7 +66,7 @@ Run lint and typecheck before declaring any task done.
 - Only the Supabase URL and the **anon** key may appear in the repo (`src/lib/config.ts`).
 - The service role key, db password and `SUPABASE_ACCESS_TOKEN` live outside the repo (`~/.config/supabase-yedalio/`, env). Never print, log, echo or commit them; scripts read them at runtime and pass the token to curl without putting it in argv.
 - `npm install` sets `core.hooksPath=.githooks`, so `scripts/check-secrets.sh` runs before every push. Do not bypass it.
-- Test and screenshot users are throwaway (`test-*@example.com`) and must be deleted in `after()`/`finally`, even on failure. Use admin `createUser({ email_confirm: true })` and `generateLink` + `verifyOtp` so no email is sent.
+- Test users are throwaway (`test-*@example.com`) and must be deleted in `after()`/`finally`, even on failure. Tests never touch demo tutors (the suite asserts their rows are unchanged); only the seed writes them. Screenshots create no users: their signed-in sessions, role lookups, tables and `rpc/*` calls all come from local fixtures (browser auth calls are blocked), so the runner writes nothing to the live database. Use admin `createUser({ email_confirm: true })` and `generateLink` + `verifyOtp` so no email is sent.
 
 ## Conventions
 

@@ -2,10 +2,16 @@
 
 A Hebrew, mobile-first marketplace that connects Israeli students and parents with private tutors.
 
-- Anyone can browse admin-approved tutors and filter by region, level, subject, online/in-person and max hourly price.
-- Signed-in students send a booking request (date, time, short note).
-- Tutors accept or decline it in their dashboard. After accept, the student sees the tutor's PayBox/Bit payment link and contact details. Payment happens outside the app.
+- Anyone can browse admin-approved tutors and filter by region, level, subject, online/in-person, max price and "available on <date>" (at least one free slot that day).
+- Each tutor keeps a calendar on the availability screen: weekly hours per weekday (several ranges, so gaps are breaks), days off, lesson types (length and price in ₪), buffer between lessons, booking horizon, minimum notice, cancellation window, and auto-confirm or manual confirm (the default).
+- On the tutor page a signed-in student picks a lesson type, a day and a free slot, adds an optional note and books it. The booking is `pending`, or `confirmed` straight away with auto-confirm. The database makes double booking impossible.
+- Tutors see a day/week calendar of their bookings and confirm, decline, cancel or reschedule. Students see upcoming and past lessons in "my lessons" and can cancel or reschedule until the tutor's cancellation window starts.
+- After confirm, the student sees the tutor's PayBox/Bit payment link and contact details. Payment happens outside the app.
+- After a confirmed lesson has ended, the student can rate the tutor once (1-5 and a short text). The tutor page shows reviews and the average.
+- Every tutor page has a share link (`/yedalio/tutor?id=...`) with a copy button.
 - New tutors stay pending until an admin approves them.
+
+All times are Israel time (Asia/Jerusalem), whatever the device's timezone.
 
 It is an Expo (SDK 58) + expo-router static web export, installable as a PWA, backed by Supabase (auth by email magic link, Postgres with RLS).
 
@@ -49,7 +55,7 @@ Re-running applies nothing. Never edit an applied migration; add a new numbered 
 ## Seed demo data
 
 ```bash
-npm run seed    # 9 approved tutors named "... (דמו)" with is_demo=true; idempotent, sends no email
+npm run seed    # 9 approved tutors named "... (דמו)" with is_demo=true, lesson types and weekly hours; idempotent, sends no email
 ```
 
 Scripts that need the service role key read it at runtime from `~/.config/supabase-yedalio/service-role-key`. Set `SUPABASE_SERVICE_ROLE_KEY_FILE` to use another path.
@@ -66,13 +72,13 @@ This creates the user if missing (confirmed, so no email is sent) and sets `role
 
 ```bash
 npx tsc --noEmit && npx expo lint
-npm test                 # unit: filters, booking validation, payment URL allow-list, status transitions
-npm run test:rls         # live RLS tests; creates and deletes throwaway users
+npm test                 # unit: filters, slot computation (incl. DST), cancel window, review eligibility, status transitions
+npm run test:rls         # live RLS/booking tests (double booking, rules, reveal, reviews, slot parity); creates and deletes throwaway users
 npm run check-secrets    # scans the git index for secrets
 bash scripts/check-secrets.sh --self-test
 ```
 
-Screenshots (headless Chrome, 390x844 @2x) of browse, tutor profile, booking form, tutor dashboard and admin list:
+Screenshots (headless Chrome, 390x844 @2x; `v2-tutor-week` is grown to the full page so the pending strip and the week grid both show) of browse, tutor profile and admin list, plus the v2 shots `v2-tutor-slots`, `v2-booking-confirm`, `v2-tutor-week`, `v2-availability` and `v2-search-date`. Signed-in sessions, role lookups and every table and RPC response come from local fixtures, so no users are created and nothing is written to the live database:
 
 ```bash
 node scripts/screenshots.mjs --url http://localhost:3000/yedalio/ [--out DIR]
@@ -80,4 +86,9 @@ node scripts/screenshots.mjs --url http://localhost:3000/yedalio/ [--out DIR]
 
 ## Before launch
 
+These need Gilad's approval because they cost money:
+
+- **WhatsApp/SMS reminders** before lessons.
+- **In-app card payments:** payment stays outside the app (PayBox/Bit link).
+- **Receipts** for lessons.
 - **Custom SMTP:** the built-in Supabase mailer only delivers to org team addresses and is rate-limited to a few emails per hour. It is enough for the pilot (Gilad is the only pilot user), but before real students and tutors sign in, configure a custom SMTP provider. This may cost money and needs Gilad's approval.

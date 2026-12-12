@@ -5,10 +5,11 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-nat
 import { Button } from '@/components/Button';
 import { Field } from '@/components/Field';
 import { SignInPrompt } from '@/components/SignInPrompt';
-import { ui } from '@/components/theme';
-import { createBooking, getTutor } from '@/lib/api';
+import { colors, ui } from '@/components/theme';
+import { bookSlot, getBooking, getLessonType, getTutor, rescheduleBooking, type BookingResult } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { NOTE_MAX, parseDateTime, validateBooking, type Tutor } from '@/lib/domain';
+import { NOTE_MAX, validateBooking, type LessonType, type Tutor } from '@/lib/domain';
+import { formatDate, formatTimeRange } from '@/lib/format';
 
 function Notice({ message }: { message: string }) {
   return (
@@ -21,90 +22,147 @@ function Notice({ message }: { message: string }) {
   );
 }
 
-export default function BookScreen() {
-  const { id } = useLocalSearchParams<{ id?: string }>();
-  const { session, role, roleLoading, loading } = useAuth();
-  if (loading) return null;
-  if (!session) return <SignInPrompt message="כדי לשלוח בקשה לשיעור יש להתחבר." />;
-  if (roleLoading) return <ActivityIndicator style={styles.loading} />;
-  if (role !== 'student') return <Notice message="רק תלמידים יכולים לשלוח בקשות לשיעור." />;
-  if (!id) return <Notice message="המורה לא נמצא/ה." />;
-  // Keyed by user and tutor so a draft never carries over to another account
-  // or another tutor.
-  const userId = session.user.id;
-  return <Book key={`${userId}:${id}`} userId={userId} tutorId={id} />;
+// Server error text -> Hebrew. The slot may have been taken since it was shown.
+function bookingError(message: string): string {
+  if (/not available|bookings_no_overlap/.test(message)) return 'המועד כבר לא פנוי. חזרו לבחור מועד אחר.';
+  if (/cancellation window/.test(message)) return 'עבר מועד הביטול, ולכן אי אפשר להעביר את השיעור.';
+  return 'ההזמנה נכשלה. נסו שוב.';
 }
 
-function Book({ userId, tutorId }: { userId: string; tutorId: string }) {
-  const [tutor, setTutor] = useState<Tutor | null | undefined>(undefined);
+export default function BookScreen() {
+  const { type, start, reschedule } = useLocalSearchParams<{ type?: string; start?: string; reschedule?: string }>();
+  const { session, role, roleLoading, loading } = useAuth();
+  if (loading) return null;
+  if (!session) return <SignInPrompt message="כדי להזמין שיעור יש להתחבר." />;
+  if (roleLoading) return <ActivityIndicator style={styles.loading} />;
+  // Moving a lesson is allowed for its student, tutor or an admin (checked by the server).
+  if (!reschedule && role !== 'student') return <Notice message="רק תלמידים יכולים להזמין שיעורים." />;
+  // A new booking names its lesson type; a moved lesson keeps the one stored on the booking.
+  if (!(reschedule || type) || !start || Number.isNaN(Date.parse(start))) return <Notice message="המועד לא נמצא." />;
+  // Keyed by user and slot so a draft never carries over to another account or slot.
+  return (
+    <Book
+      key={`${session.user.id}:${reschedule ? `move:${reschedule}` : type}:${start}`}
+      typeId={reschedule ? undefined : type}
+      rescheduleId={reschedule}
+      start={new Date(start).toISOString()}
+      isTutor={role === 'tutor'}
+    />
+  );
+}
+
+type Loaded = { lessonType: LessonType; tutor: Tutor };
+
+// The lesson type a move would use: the one stored on the booking, which the
+// reschedule_booking RPC reads. null if the booking is not visible or has none.
+async function loadLessonType(typeId?: string, rescheduleId?: string): Promise<LessonType | null> {
+  if (!rescheduleId) return typeId ? getLessonType(typeId) : null;
+  const booking = await getBooking(rescheduleId);
+  return booking?.lesson_type_id ? getLessonType(booking.lesson_type_id) : null;
+}
+
+function Book({
+  typeId,
+  rescheduleId,
+  start,
+  isTutor,
+}: {
+  typeId?: string;
+  rescheduleId?: string;
+  start: string;
+  isTutor: boolean;
+}) {
+  const [data, setData] = useState<Loaded | null | undefined>(undefined);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [date, setDate] = useState('');
-  const [time, setTime] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [result, setResult] = useState<BookingResult | null>(null);
 
   useEffect(() => {
     let active = true;
-    getTutor(tutorId).then(
-      (t) => active && setTutor(t),
+    (async () => {
+      const lessonType = await loadLessonType(typeId, rescheduleId);
+      const tutor = lessonType ? await getTutor(lessonType.tutor_id) : null;
+      return lessonType && tutor ? { lessonType, tutor } : null;
+    })().then(
+      (loaded) => active && setData(loaded),
       () => active && setLoadFailed(true),
     );
     return () => {
       active = false;
     };
-  }, [tutorId]);
+  }, [typeId, rescheduleId]);
 
-  if (sent) {
+  if (result) {
+    const backHref = rescheduleId && isTutor ? '/dashboard' : '/my-bookings';
     return (
       <View style={ui.screen}>
-        <Text style={ui.success}>הבקשה נשלחה! נעדכן כאן כשהמורה יגיב/תגיב.</Text>
-        <Link href="/my-bookings" style={ui.link}>
-          להזמנות שלי
+        <Text style={ui.success}>
+          {result.booking_status === 'confirmed'
+            ? 'השיעור נקבע! פרטי התשלום ויצירת הקשר מחכים בעמוד השיעורים.'
+            : 'ההזמנה נשלחה וממתינה לאישור המורה.'}
+        </Text>
+        <Link href={backHref} style={ui.link}>
+          {backHref === '/dashboard' ? 'ללוח המורה' : 'לשיעורים שלי'}
         </Link>
       </View>
     );
   }
 
+  if (loadFailed) return <Notice message="לא הצלחנו לטעון את פרטי השיעור. נסו שוב מאוחר יותר." />;
+  if (data === undefined) return <ActivityIndicator style={styles.loading} />;
+  if (data === null) return <Notice message="סוג השיעור לא נמצא." />;
+  const { lessonType, tutor } = data;
+  if (tutor.status !== 'approved') return <Notice message="המורה עדיין לא אושר/ה ולא ניתן להזמין אצלו/ה." />;
+  const end = new Date(Date.parse(start) + lessonType.minutes * 60_000);
+
   async function submit() {
-    const startsAt = parseDateTime(date, time);
-    const invalid = validateBooking({ startsAt, note });
+    const invalid = validateBooking({ note });
     setError(invalid);
-    if (invalid || !startsAt) return;
+    if (invalid) return;
     setBusy(true);
     try {
-      await createBooking({ studentId: userId, tutorId, startsAt, note });
-      setSent(true);
-    } catch {
-      setError('שליחת הבקשה נכשלה. נסו שוב.');
+      setResult(rescheduleId ? await rescheduleBooking(rescheduleId, start) : await bookSlot(lessonType.id, start, note));
+    } catch (e) {
+      setError(bookingError(e instanceof Error ? e.message : ''));
     } finally {
       setBusy(false);
     }
   }
 
-  if (loadFailed) return <Notice message="לא הצלחנו לטעון את פרטי המורה. נסו שוב מאוחר יותר." />;
-  if (tutor === undefined) return <ActivityIndicator style={styles.loading} />;
-  if (tutor === null) return <Notice message="המורה לא נמצא/ה." />;
-  if (tutor.status !== 'approved') return <Notice message="המורה עדיין לא אושר/ה ולא ניתן לשלוח אליו/ה בקשה." />;
-
   return (
     <ScrollView>
       <View style={ui.screen}>
-        <Text style={ui.title}>בקשה לשיעור עם {tutor.display_name}</Text>
-        <Field label="תאריך" value={date} onChangeText={setDate} placeholder="YYYY-MM-DD" hint="בפורמט שנה-חודש-יום" />
-        <Field label="שעה" value={time} onChangeText={setTime} placeholder="HH:MM" />
-        <Field
-          label="הודעה קצרה למורה"
-          value={note}
-          onChangeText={setNote}
-          multiline
-          maxLength={NOTE_MAX}
-          placeholder="נושא השיעור, כיתה, מה חשוב לך"
-          hint={`${note.trim().length}/${NOTE_MAX}`}
-        />
+        <Text style={ui.title}>{rescheduleId ? 'העברת השיעור' : 'אישור הזמנה'}</Text>
+        <View style={ui.card}>
+          <Text style={ui.heading}>{tutor.display_name}</Text>
+          <Text style={ui.text}>
+            {lessonType.name} · {lessonType.minutes} דקות
+          </Text>
+          <Text style={styles.when}>
+            {formatDate(start)}, {formatTimeRange(start, end)}
+          </Text>
+          <Text style={ui.muted}>שעון ישראל</Text>
+          <Text style={styles.price}>₪{lessonType.price_ils}</Text>
+        </View>
+        <Text style={ui.muted}>
+          {tutor.auto_confirm ? 'השיעור ייקבע מיד.' : 'המורה יאשר/תאשר את ההזמנה.'} ביטול או העברה עד{' '}
+          {tutor.cancel_window_hours} שעות לפני השיעור. התשלום ישירות למורה ב-PayBox או Bit, אחרי האישור.
+        </Text>
+        {rescheduleId ? null : (
+          <Field
+            label="הודעה למורה (לא חובה)"
+            value={note}
+            onChangeText={setNote}
+            multiline
+            maxLength={NOTE_MAX}
+            placeholder="נושא השיעור, כיתה, מה חשוב לך"
+            hint={`${note.trim().length}/${NOTE_MAX}`}
+          />
+        )}
         {error ? <Text style={ui.error}>{error}</Text> : null}
-        <Button title="שליחת בקשה" onPress={submit} busy={busy} />
+        <Button title={rescheduleId ? 'העברה למועד הזה' : 'הזמנת השיעור'} onPress={submit} busy={busy} />
       </View>
     </ScrollView>
   );
@@ -112,4 +170,6 @@ function Book({ userId, tutorId }: { userId: string; tutorId: string }) {
 
 const styles = StyleSheet.create({
   loading: { marginTop: 32 },
+  when: { fontSize: 17, fontWeight: '600', color: colors.text },
+  price: { fontSize: 18, fontWeight: '700', color: colors.text },
 });

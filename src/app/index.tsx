@@ -5,8 +5,18 @@ import { Chip } from '@/components/Chip';
 import { Field } from '@/components/Field';
 import { TutorCard } from '@/components/TutorCard';
 import { ui } from '@/components/theme';
-import { listApprovedTutors } from '@/lib/api';
-import { LEVELS, parseMaxPrice, REGIONS, SUBJECTS, type Tutor, type TutorFilters } from '@/lib/domain';
+import { availableOn, listApprovedTutors } from '@/lib/api';
+import {
+  addDays,
+  LEVELS,
+  parseMaxPrice,
+  REGIONS,
+  SUBJECTS,
+  type Tutor,
+  type TutorFilters,
+} from '@/lib/domain';
+import { formatDayLabel, formatShortDay } from '@/lib/format';
+import { useToday } from '@/lib/useToday';
 
 function ChipRow<T extends string>({
   label,
@@ -42,13 +52,30 @@ const MODES = [
   { value: 'in_person', label: 'פרונטלי' },
 ] as const;
 
+const DATE_CHIPS = 7;
+
+type Query = TutorFilters & { day?: string };
+
+// "היום", "מחר", then "יום שלישי 14/1"-style labels.
+function dayOptions(today: string) {
+  return Array.from({ length: DATE_CHIPS }, (_, i) => {
+    const day = addDays(today, i);
+    const label = i === 0 ? `היום ${formatShortDay(day)}` : i === 1 ? `מחר ${formatShortDay(day)}` : formatDayLabel(day);
+    return { value: day, label };
+  });
+}
+
 export default function Browse() {
   const [filters, setFilters] = useState<TutorFilters>({});
+  const [day, setDay] = useState<string | undefined>(undefined);
+  // Dates depend on the current day, so they appear only after hydration.
+  const today = useToday();
   const [maxPrice, setMaxPrice] = useState('');
   const price = parseMaxPrice(maxPrice);
-  const query = useMemo(() => ({ ...filters, maxPrice: price }), [filters, price]);
+  const query = useMemo<Query>(() => ({ ...filters, maxPrice: price, day }), [filters, price, day]);
   // Results are tagged with the query they answer; anything else counts as loading.
-  const [result, setResult] = useState<{ query: TutorFilters; tutors?: Tutor[] } | null>(null);
+  const [result, setResult] = useState<{ query: Query; tutors?: Tutor[] } | null>(null);
+
   const current = result?.query === query ? result : null;
   const tutors = current?.tutors ?? null;
   const error = current && !tutors ? 'לא הצלחנו לטעון את רשימת המורים' : null;
@@ -59,7 +86,10 @@ export default function Browse() {
     const controller = new AbortController();
     const { signal } = controller;
     const timer = setTimeout(() => {
-      listApprovedTutors(query, signal).then(
+      (query.day
+        ? availableOn(query.day, signal).then((ids) => listApprovedTutors(query, signal, ids))
+        : listApprovedTutors(query, signal)
+      ).then(
         (list) => !signal.aborted && setResult({ query, tutors: list }),
         () => !signal.aborted && setResult({ query }),
       );
@@ -81,8 +111,9 @@ export default function Browse() {
         <ChipRow label="שלב" options={asOptions(LEVELS)} value={filters.level} onChange={set('level')} />
         <ChipRow label="מקצוע" options={asOptions(SUBJECTS)} value={filters.subject} onChange={set('subject')} />
         <ChipRow label="אופן הלימוד" options={MODES} value={filters.mode} onChange={set('mode')} />
+        {today ? <ChipRow label="פנוי בתאריך" options={dayOptions(today)} value={day} onChange={setDay} /> : null}
         <Field
-          label="מחיר מקסימלי לשעה (₪)"
+          label="מחיר מקסימלי לשיעור (₪)"
           value={maxPrice}
           onChangeText={setMaxPrice}
           inputMode="numeric"

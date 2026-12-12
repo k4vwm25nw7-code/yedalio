@@ -1,20 +1,25 @@
 // Captures 390x844 @2x screenshots of the main screens with headless Chrome
-// over raw CDP (Node's built-in WebSocket). Signed-in screens use throwaway
-// users (never approved) whose sessions are injected only into trusted
-// origins. Chrome and the users are cleaned up on completion or interruption.
-// Browser REST reads use real demo tutors and local dashboard/admin fixtures.
+// over raw CDP (Node's built-in WebSocket). Signed-in screens use fixture
+// users: unsigned local sessions, injected only into trusted origins, that the
+// live API would reject. Browser REST and RPC calls (role lookups included) are
+// answered locally: real demo tutors with their real lesson types and hours,
+// plus fixtures (users, the screenshot tutor and its calendar, bookings, busy
+// ranges, reviews) generated relative to now. Browser auth calls are blocked.
+// The script only reads demo tutors with the anon key; nothing is written to
+// the live database. Chrome is cleaned up on completion or interruption.
 //
 // Usage: node scripts/screenshots.mjs [--url http://localhost:3000/yedalio/] [--out DIR]
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-import { adminClient, anonClient, signInAs, SUPABASE_URL } from './lib/supabase-admin.mjs';
+import { addDays, computeSlots, jerusalemDay, weekdayOf, WEEKDAYS, zonedToUtc } from '../src/lib/domain.ts';
+
+import { anonClient, SUPABASE_URL } from './lib/supabase-admin.mjs';
 
 const { values: args } = parseArgs({
   options: {
@@ -195,7 +200,49 @@ async function navigate(cdp, path) {
   if (errorText) throw new Error('Chrome could not navigate to the screenshot page');
 }
 
-async function shoot(cdp, name, { path, session, waitFor }) {
+// Taps the center of the innermost element whose text starts with `text`
+// (a real pointer event, like a finger).
+async function tap(cdp, text) {
+  const point = await cdp.eval(`(() => {
+    const all = [...document.querySelectorAll('body *')].filter((el) => el.textContent.trim().startsWith(${JSON.stringify(text)}));
+    const el = all.find((e) => ![...e.children].some((c) => all.includes(c)));
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  if (!point) throw new Error(`Nothing to tap: ${text}`);
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+  }
+}
+
+async function scrollTo(cdp, text) {
+  const found = await cdp.eval(`(() => {
+    const el = [...document.querySelectorAll('body *')].find((e) => e.textContent.trim() === ${JSON.stringify(text)} && e.children.length === 0);
+    el?.scrollIntoView({ block: 'start' });
+    return !!el;
+  })()`);
+  if (!found) throw new Error(`Nothing to scroll to: ${text}`);
+}
+
+const VIEWPORT = { width: 390, height: 844, deviceScaleFactor: 2, mobile: true };
+
+// Grows the viewport to the page's full height (header plus the whole
+// scrolled content), so one shot can show more than a phone screen.
+async function growToContent(cdp) {
+  const height = await cdp.eval(`(() => {
+    const scroller = [...document.querySelectorAll('body *')]
+      .filter((e) => e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY !== 'visible')
+      .sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+    if (!scroller) return document.documentElement.scrollHeight;
+    return Math.ceil(scroller.getBoundingClientRect().top + scroller.scrollHeight);
+  })()`);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { ...VIEWPORT, height: Math.max(VIEWPORT.height, height) });
+}
+
+// before: optional async step after waitFor (tap, scroll), then waitAfter.
+// fullHeight: capture the whole page instead of one phone screen.
+async function shoot(cdp, name, { path, session, waitFor, before, waitAfter = [], fullHeight = false }) {
   await navigate(cdp, '');
   await waitForText(cdp, ['ידעליו']);
   // The origin check runs in the same evaluation as the write, so a redirect
@@ -209,8 +256,14 @@ async function shoot(cdp, name, { path, session, waitFor }) {
   if (!injected) throw new Error('Page left the trusted origin; session not injected');
   await navigate(cdp, path);
   await waitForText(cdp, waitFor);
+  if (before) {
+    await before();
+    await waitForText(cdp, waitAfter);
+  }
+  if (fullHeight) await growToContent(cdp);
   await sleep(500, undefined, { signal });
   const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  if (fullHeight) await cdp.send('Emulation.setDeviceMetricsOverride', VIEWPORT);
   const file = join(args.out, `${name}.png`);
   writeFileSync(file, Buffer.from(data, 'base64'));
   console.log(`wrote ${file}`);
@@ -229,36 +282,152 @@ const TUTOR_FIELDS = {
   regions: ['תל אביב', 'אונליין'],
   online: true,
   in_person: true,
-  price_ils: 150,
 };
-const pendingTutor = (id, name) => ({
-  ...TUTOR_FIELDS, id, display_name: name, status: 'pending', is_demo: false,
+const SETTINGS = { buffer_min: 15, horizon_days: 30, min_notice_hours: 12, cancel_window_hours: 24, auto_confirm: false };
+const fixtureTutor = (id, name, status) => ({
+  ...TUTOR_FIELDS, ...SETTINGS, id, display_name: name, price_ils: 120, status, is_demo: false,
 });
-
-// Only our throwaway users' role lookups can reach the live REST API.
-async function serveFixtures(cdp, demos, { adm, student, tutor }) {
-  const users = [adm.id, student.id, tutor.id].map((id) => `eq.${id}`);
-  const pending = pendingTutor('00000000-0000-4000-8000-000000000001', PENDING_NAME);
-  const dashboardTutor = pendingTutor(tutor.id, FIXTURE_TUTOR_NAME);
-  const booking = {
-    id: '00000000-0000-4000-8000-000000000002',
-    student_id: student.id,
-    tutor_id: tutor.id,
-    starts_at: new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString(),
-    note: FIXTURE_NOTE,
-    status: 'requested',
+const fixtureId = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const base64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+// A signed-in session for a fixture user. The token is unsigned, so it is
+// useless against the live API; every request carrying it is answered locally.
+function fixtureUser(n, role) {
+  const id = fixtureId(n);
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const email = `screenshot-${role}@example.com`;
+  const user = {
+    id,
+    aud: 'authenticated',
+    role: 'authenticated',
+    email,
+    app_metadata: { provider: 'email' },
+    user_metadata: {},
     created_at: new Date().toISOString(),
-    tutors: { display_name: FIXTURE_TUTOR_NAME },
   };
+  const accessToken = [
+    base64url({ alg: 'none', typ: 'JWT' }),
+    base64url({ sub: id, role: 'authenticated', aud: 'authenticated', email, exp }),
+    'fixture',
+  ].join('.');
+  return {
+    id,
+    role,
+    session: {
+      access_token: accessToken,
+      refresh_token: 'fixture',
+      token_type: 'bearer',
+      expires_in: 3600,
+      expires_at: exp,
+      user,
+    },
+  };
+}
+const hm = (hhmm) => hhmm.split(':').map(Number).reduce((h, m) => h * 60 + m);
+const REVIEWS = [
+  { rating: 5, body: 'הסבירה סבלנית וברורה, הבת שלי עלתה ב-20 נקודות במבחן.' },
+  { rating: 5, body: 'שיעורים מסודרים ותמיד בזמן.' },
+  { rating: 4, body: 'עזרה מאוד לקראת הבגרות.' },
+];
+
+// Everything the browser may ask for. Times are relative to now, in Israel time.
+function buildFixtures(demos, demoCalendar, { tutor }) {
+  const now = new Date();
+  const today = jerusalemDay(now);
+  // On Friday and Saturday the rest of the week is past, so the lessons go in
+  // next week and the dashboard shot moves forward one week.
+  const nextWeek = weekdayOf(today) >= 5;
+  const weekStart = addDays(today, -weekdayOf(today) + (nextWeek ? 7 : 0));
+  const lessonTypes = [
+    { id: fixtureId(11), tutor_id: tutor.id, name: 'שיעור קצר', minutes: 45, price_ils: 100 },
+    { id: fixtureId(12), tutor_id: tutor.id, name: 'שיעור פרטי', minutes: 60, price_ils: 120 },
+    { id: fixtureId(13), tutor_id: tutor.id, name: 'שיעור כפול', minutes: 90, price_ils: 170 },
+  ];
+  const rules = [0, 1, 2, 3, 4]
+    .flatMap((weekday) => [[weekday, '16:00', '19:00'], [weekday, '19:30', '21:30']])
+    .concat([[5, '09:00', '13:00']])
+    .map(([weekday, from, to], i) => ({ id: fixtureId(100 + i), tutor_id: tutor.id, weekday, start_min: hm(from), end_min: hm(to) }));
+  const timeOff = [{ id: fixtureId(200), tutor_id: tutor.id, first_day: addDays(today, 21), last_day: addDays(today, 24) }];
+  // A week of lessons for the dashboard and admin; only future ones may still be pending.
+  const week = [[0, '16:00', 1], [0, '19:30', 2], [1, '17:00', 1], [2, '16:00', 0], [2, '18:00', 1], [3, '19:30', 2], [4, '16:30', 1], [5, '10:00', 1]];
+  const bookings = week.map(([offset, time, type], i) => {
+    const day = addDays(weekStart, offset);
+    const start = zonedToUtc(day, hm(time));
+    const lt = lessonTypes[type];
+    return {
+      id: fixtureId(300 + i),
+      student_id: fixtureId(400),
+      tutor_id: tutor.id,
+      lesson_type_id: lt.id,
+      starts_at: start.toISOString(),
+      ends_at: new Date(start.getTime() + lt.minutes * 60_000).toISOString(),
+      note: i === 0 ? FIXTURE_NOTE : '',
+      status: start > now && i % 3 === 1 ? 'pending' : 'confirmed',
+      created_at: now.toISOString(),
+      tutors: { display_name: FIXTURE_TUTOR_NAME, cancel_window_hours: SETTINGS.cancel_window_hours },
+      lesson_types: { name: lt.name },
+    };
+  });
+  // The demo tutor is busy at 17:00 most days, so the slot grid shows a gap.
+  const demo = demos[0];
+  const busy = Array.from({ length: 30 }, (_, i) => addDays(today, i))
+    .filter((_, i) => i % 3 !== 2)
+    .map((day) => {
+      const start = zonedToUtc(day, hm('17:00'));
+      return { busy_from: start.toISOString(), busy_to: new Date(start.getTime() + 75 * 60_000).toISOString() };
+    });
+  const firstType = demoCalendar.lessonTypes[0];
+  const searchDay = [1, 2, 3].map((i) => addDays(today, i)).find((day) => weekdayOf(day) <= 4);
+  const bookable = Array.from({ length: demo.horizon_days }, (_, i) => addDays(today, i))
+    .flatMap((day) =>
+      computeSlots({
+        day,
+        now,
+        lessonMinutes: firstType.minutes,
+        rules: demoCalendar.rules,
+        timeOff: [],
+        busy: busy.map((b) => ({ start: b.busy_from, end: b.busy_to })),
+        settings: demo,
+      }),
+    );
+  if (bookable.length === 0) throw new Error('The demo tutor has no free slots; run npm run seed');
+  return {
+    today,
+    nextWeek,
+    weekStart,
+    demo,
+    demoCalendar,
+    dashboardTutor: fixtureTutor(tutor.id, FIXTURE_TUTOR_NAME, 'approved'),
+    pending: fixtureTutor(fixtureId(1), PENDING_NAME, 'pending'),
+    calendars: {
+      [demo.id]: { lesson_types: demoCalendar.lessonTypes, availability_rules: demoCalendar.rules, time_off: [] },
+      [tutor.id]: { lesson_types: lessonTypes, availability_rules: rules, time_off: timeOff },
+    },
+    reviews: REVIEWS.map((r, i) => ({ id: fixtureId(500 + i), ...r, created_at: new Date(now - (i + 1) * 9 * 86_400_000).toISOString() })),
+    bookings,
+    busy,
+    bookStart: bookable[0].toISOString(),
+    bookType: firstType,
+    // The first Sunday-Thursday after today (demo tutors work then), and the
+    // tutors free that day: every other demo.
+    searchDay,
+    availableOnSearchDay: demos.filter((_, i) => i % 2 === 0).map((d) => d.id),
+  };
+}
+
+async function serveFixtures(cdp, demos, fx, users) {
+  const { tutor } = users;
+  const roles = new Map(Object.values(users).map((u) => [`eq.${u.id}`, u.role]));
   const cors = [
     { name: 'Access-Control-Allow-Origin', value: ORIGIN },
     { name: 'Access-Control-Allow-Headers', value: '*' },
-    { name: 'Access-Control-Allow-Methods', value: 'GET, OPTIONS' },
+    { name: 'Access-Control-Allow-Methods', value: 'GET, POST, OPTIONS' },
   ];
+  const tutorsById = [...demos, fx.dashboardTutor];
   cdp.on('Fetch.requestPaused', async ({ requestId, request }) => {
     const { pathname, searchParams: params } = new URL(request.url);
     const id = params.get('id');
     const status = params.get('status');
+    const tutorFilter = params.get('tutor_id')?.replace(/^eq\./, '');
     const offset = Number(params.get('offset') ?? 0);
     let rows;
     if (request.method === 'OPTIONS') {
@@ -266,23 +435,38 @@ async function serveFixtures(cdp, demos, { adm, student, tutor }) {
       return;
     }
     if (request.method === 'GET') {
-      if (pathname === '/rest/v1/profiles' && users.includes(id) && params.get('select') === 'role') {
-        await cdp.send('Fetch.continueRequest', { requestId });
-        return;
-      }
-      if (pathname === '/rest/v1/tutors') {
-        if (id) rows = [...demos, dashboardTutor].filter((row) => id === `eq.${row.id}`);
-        else if (status === 'eq.pending') rows = [pending];
+      const table = pathname.replace('/rest/v1/', '');
+      if (table === 'tutors') {
+        if (id?.startsWith('eq.')) rows = tutorsById.filter((row) => id === `eq.${row.id}`);
+        else if (status === 'eq.pending') rows = [fx.pending];
         else if (status === 'eq.approved') {
+          const only = id?.startsWith('in.(') ? id.slice(4, -1).split(',') : null;
+          const list = only ? demos.filter((d) => only.includes(d.id)) : demos;
           // Emulate an API cap below the requested page size.
           const limit = Math.min(3, Number(params.get('limit') ?? 3));
-          rows = demos.slice(offset, offset + limit);
+          rows = list.slice(offset, offset + limit);
         }
       }
-      if (pathname === '/rest/v1/bookings') {
-        const tutorFilter = params.get('tutor_id');
-        rows = offset === 0 && (!tutorFilter || tutorFilter === `eq.${tutor.id}`) ? [booking] : [];
+      if (['lesson_types', 'availability_rules', 'time_off'].includes(table)) {
+        if (tutorFilter) rows = fx.calendars[tutorFilter]?.[table] ?? [];
+        else if (table === 'lesson_types' && id?.startsWith('eq.')) {
+          rows = Object.values(fx.calendars).flatMap((c) => c.lesson_types).filter((t) => id === `eq.${t.id}`);
+        }
       }
+      // getMyRole asks for a single object, not an array.
+      if (table === 'profiles' && roles.has(id) && params.get('select') === 'role') rows = { role: roles.get(id) };
+      if (table === 'reviews' && tutorFilter) rows = tutorFilter === fx.demo.id ? fx.reviews : [];
+      if (table === 'bookings') {
+        rows = offset === 0 && (!tutorFilter || tutorFilter === tutor.id) && !params.get('student_id') ? fx.bookings : [];
+      }
+    }
+    if (request.method === 'POST') {
+      // Paged like the tutors list, with an emulated API cap of 3 rows.
+      if (pathname === '/rest/v1/rpc/tutor_busy') {
+        rows = fx.busy.slice(offset, offset + Math.min(3, Number(params.get('limit') ?? 3)));
+      }
+      if (pathname === '/rest/v1/rpc/tutors_available_on') rows = fx.availableOnSearchDay;
+      if (pathname === '/rest/v1/rpc/my_reviewed_tutors') rows = [];
     }
     if (!rows) {
       await cdp.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
@@ -295,97 +479,20 @@ async function serveFixtures(cdp, demos, { adm, student, tutor }) {
       body: Buffer.from(JSON.stringify(rows)).toString('base64'),
     });
   });
-  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: `${SUPABASE_URL}/rest/v1/*` }] });
+  // Auth calls are not expected; failing them keeps the fixture sessions local.
+  await cdp.send('Fetch.enable', {
+    patterns: [{ urlPattern: `${SUPABASE_URL}/rest/v1/*` }, { urlPattern: `${SUPABASE_URL}/auth/v1/*` }],
+  });
 }
-// Exclusive to screenshots. The old test-<role> prefix was shared with RLS,
-// so it is not safe for a screenshot sweep.
-const SCREENSHOT_EMAIL = /^test-screenshot-(admin|student|tutor)-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}@example\.com$/;
-const created = new Set();
-let admin;
 let chrome;
-let creating;
 let closing;
-
-async function findScreenshotUsers() {
-  const ids = [];
-  // Collect before deleting, so later pages do not shift under the scan.
-  for (let page = 1; ; page++) {
-    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 100 });
-    if (error) throw new Error(`Could not list screenshot users (HTTP ${error.status ?? 'unknown'})`);
-    for (const user of data.users) if (SCREENSHOT_EMAIL.test(user.email ?? '')) ids.push(user.id);
-    if (data.users.length < 100) return ids;
-  }
-}
-
-async function deleteUsers(ids) {
-  let failures = 0;
-  for (const id of ids) {
-    try {
-      const { error } = await admin.auth.admin.deleteUser(id);
-      if (error && error.status !== 404) failures++;
-      else created.delete(id);
-    } catch {
-      failures++;
-    }
-  }
-  if (failures) throw new Error(`Failed to delete ${failures} screenshot users`);
-}
-
-async function makeUser(role) {
-  signal.throwIfAborted();
-  const email = `test-screenshot-${role}-${randomUUID()}@example.com`;
-  const { data, error } = await admin.auth.admin.createUser({ email, email_confirm: true });
-  if (error) throw new Error(`Could not create screenshot ${role} (HTTP ${error.status ?? 'unknown'})`);
-  const id = data.user.id;
-  created.add(id);
-  signal.throwIfAborted();
-  if (role === 'admin') {
-    const { error } = await admin.from('profiles').update({ role }).eq('id', id);
-    if (error) throw new Error('Could not set screenshot admin role');
-  }
-  let auth;
-  try {
-    auth = await signInAs(admin, email);
-  } catch {
-    throw new Error(`Could not sign in as screenshot ${role}`);
-  }
-  signal.throwIfAborted();
-  if (role === 'tutor') {
-    const { error } = await auth.client.from('tutors').insert({ id, ...TUTOR_FIELDS });
-    if (error) throw new Error('Could not create pending screenshot tutor');
-  }
-  return { id, session: auth.session };
-}
-
-async function makeScreenshotUsers() {
-  const student = await makeUser('student');
-  const tutor = await makeUser('tutor');
-  const adm = await makeUser('admin');
-  return { student, tutor, adm };
-}
 
 function cleanup() {
   return closing ??= (async () => {
-    const results = await Promise.allSettled([
-      chrome?.close(),
-      (async () => {
-        if (!creating) return;
-        // A signal can arrive while a create request is still in flight.
-        // Let it settle before looking up or deleting users.
-        const [creation] = await Promise.allSettled([creating]);
-        try {
-          if (creation.status === 'rejected') {
-            for (const id of await findScreenshotUsers()) created.add(id);
-          }
-        } finally {
-          const count = created.size;
-          await deleteUsers(created);
-          console.log(`Deleted ${count} screenshot users`);
-        }
-      })(),
-    ]);
-    for (const result of results) {
-      if (result.status === 'rejected') reportFailure(result.reason);
+    try {
+      await chrome?.close();
+    } catch (error) {
+      reportFailure(error);
     }
   })();
 }
@@ -408,15 +515,14 @@ process.once('beforeExit', () => void cleanup());
 process.once('exit', () => chrome?.kill('SIGKILL'));
 
 try {
-  admin = adminClient();
-  const leftovers = await findScreenshotUsers();
-  await deleteUsers(leftovers);
-  console.log(`Removed ${leftovers.length} leftover screenshot users`);
-  signal.throwIfAborted();
   mkdirSync(args.out, { recursive: true });
-  const { data: demos, error: demoError } = await anonClient()
+  const anon = anonClient();
+  const { data: demos, error: demoError } = await anon
     .from('tutors')
-    .select('id, display_name, photo_url, bio, subjects, levels, regions, online, in_person, price_ils, status, is_demo')
+    .select(
+      'id, display_name, photo_url, bio, subjects, levels, regions, online, in_person, price_ils, status, is_demo, ' +
+        'buffer_min, horizon_days, min_notice_hours, cancel_window_hours, auto_confirm',
+    )
     .eq('is_demo', true)
     .eq('status', 'approved')
     .order('created_at', { ascending: false })
@@ -424,34 +530,68 @@ try {
   if (demoError) throw new Error('Could not load real demo tutors');
   if (demos.length !== 9) throw new Error(`Expected 9 approved demo tutors, got ${demos.length}`);
   const [demo] = demos;
+  const [types, hours] = await Promise.all([
+    anon.from('lesson_types').select('id, tutor_id, name, minutes, price_ils').eq('tutor_id', demo.id).order('minutes'),
+    anon.from('availability_rules').select('id, tutor_id, weekday, start_min, end_min').eq('tutor_id', demo.id).order('weekday').order('start_min'),
+  ]);
+  if (types.error || hours.error || !types.data.length) throw new Error('Could not load the demo calendar; run npm run seed');
+  const demoCalendar = { lessonTypes: types.data, rules: hours.data };
 
   signal.throwIfAborted();
   chrome = launchChrome();
   const cdp = await chrome.connect();
-  creating = makeScreenshotUsers();
-  const users = await creating;
+  const users = { student: fixtureUser(901, 'student'), tutor: fixtureUser(902, 'tutor'), adm: fixtureUser(903, 'admin') };
   const { adm, student, tutor } = users;
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
-  await cdp.send('Emulation.setDeviceMetricsOverride', {
-    width: 390,
-    height: 844,
-    deviceScaleFactor: 2,
-    mobile: true,
-  });
+  await cdp.send('Emulation.setDeviceMetricsOverride', VIEWPORT);
 
-  await serveFixtures(cdp, demos, users);
+  const fx = buildFixtures(demos, demoCalendar, users);
+  await serveFixtures(cdp, demos, fx, users);
+  // The chip label as rendered by the browse screen.
+  const [, searchMonth, searchDate] = fx.searchDay.split('-').map(Number);
+  const searchLabel =
+    fx.searchDay === addDays(fx.today, 1)
+      ? `מחר ${searchDate}/${searchMonth}`
+      : `יום ${WEEKDAYS[weekdayOf(fx.searchDay)]} ${searchDate}/${searchMonth}`;
+  const [, weekEndMonth, weekEndDate] = addDays(fx.weekStart, 6).split('-').map(Number);
+  const weekEndLabel = `${weekEndDate}/${weekEndMonth}`;
   await shoot(cdp, '1-browse', { path: '', waitFor: ['נמצאו 9 מורים', ...demos.map((row) => row.display_name)] });
-  await shoot(cdp, '2-tutor-profile', { path: `tutor?id=${demo.id}`, waitFor: [demo.display_name, '₪'] });
-  await shoot(cdp, '3-booking-form', {
-    path: `book?id=${demo.id}`,
-    session: student.session,
-    waitFor: [`עם ${demo.display_name}`],
+  await shoot(cdp, '2-tutor-profile', { path: `tutor?id=${demo.id}`, waitFor: [demo.display_name, '₪', 'ביקורות'] });
+  await shoot(cdp, 'v2-tutor-slots', {
+    path: `tutor?id=${demo.id}`,
+    waitFor: [demo.display_name, 'בחירת מועד', 'שעון ישראל'],
+    before: () => scrollTo(cdp, 'בחירת מועד'),
   });
-  await shoot(cdp, '4-tutor-dashboard', {
+  await shoot(cdp, 'v2-booking-confirm', {
+    path: `book?type=${fx.bookType.id}&start=${encodeURIComponent(fx.bookStart)}`,
+    session: student.session,
+    waitFor: ['אישור הזמנה', demo.display_name, fx.bookType.name],
+  });
+  await shoot(cdp, 'v2-tutor-week', {
     path: 'dashboard',
     session: tutor.session,
-    waitFor: ['הפרופיל ממתין לאישור מנהל.', 'בקשות לשיעורים', FIXTURE_NOTE],
+    waitFor: ['לוח מורה', 'הפרופיל מאושר ומוצג בחיפוש.', 'שבוע'],
+    // The pending strip sits above the week grid; show both without scrolling.
+    before: async () => {
+      if (fx.nextWeek) await tap(cdp, 'הבא');
+    },
+    waitAfter: [weekEndLabel, 'ממתינות לאישור'],
+    fullHeight: true,
+  });
+  await shoot(cdp, 'v2-availability', {
+    path: 'availability',
+    session: tutor.session,
+    waitFor: ['שעות פעילות שבועיות', '16:00–19:00', 'שיעור כפול', 'כללי הזמנה'],
+  });
+  await shoot(cdp, 'v2-search-date', {
+    path: '',
+    waitFor: ['נמצאו 9 מורים', searchLabel],
+    before: async () => {
+      await tap(cdp, searchLabel);
+      await scrollTo(cdp, 'פנוי בתאריך');
+    },
+    waitAfter: [`נמצאו ${fx.availableOnSearchDay.length} מורים`],
   });
   await shoot(cdp, '5-admin-pending', {
     path: 'admin',

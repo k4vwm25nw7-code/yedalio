@@ -3,16 +3,32 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  addDays,
+  averageRating,
+  busyWindow,
+  canReview,
+  canStudentCancel,
   canTransition,
+  computeSlots,
+  gridHours,
+  jerusalemDay,
+  jerusalemParts,
   LEVELS,
-  parseDateTime,
+  parseDay,
+  parseTimeOfDay,
   REGIONS,
   SUBJECTS,
   normalizePaymentUrl,
   parseMaxPrice,
   pgArrayLiteral,
+  slotCovered,
   tutorQueryFilters,
+  tutorShareUrl,
   validateBooking,
+  validateSettings,
+  weekdayOf,
+  zonedToUtc,
+  type SlotInput,
 } from '../../src/lib/domain.ts';
 
 describe('constants', () => {
@@ -78,35 +94,11 @@ describe('parseMaxPrice', () => {
   });
 });
 
-describe('parseDateTime', () => {
-  it('parses a valid local date and time', () => {
-    assert.deepEqual(parseDateTime('2030-05-01', '17:30'), new Date(2030, 4, 1, 17, 30));
-  });
-  it('rejects malformed or impossible values', () => {
-    assert.equal(parseDateTime('2030-02-30', '10:00'), null);
-    assert.equal(parseDateTime('2030-05-01', '25:00'), null);
-    assert.equal(parseDateTime('01/05/2030', '10:00'), null);
-    assert.equal(parseDateTime('', ''), null);
-  });
-});
-
 describe('validateBooking', () => {
-  const now = new Date('2030-01-01T12:00:00Z');
-  const future = new Date('2030-01-01T12:00:01Z');
-
-  it('accepts a future date with a note', () => {
-    assert.equal(validateBooking({ startsAt: future, note: 'שלום' }, now), null);
-  });
-  it('rejects past, now and missing dates', () => {
-    assert.ok(validateBooking({ startsAt: new Date('2029-12-31T12:00:00Z'), note: 'x' }, now));
-    assert.ok(validateBooking({ startsAt: now, note: 'x' }, now));
-    assert.ok(validateBooking({ startsAt: null, note: 'x' }, now));
-  });
-  it('requires a note of 1 to 500 characters', () => {
-    assert.ok(validateBooking({ startsAt: future, note: '' }, now));
-    assert.ok(validateBooking({ startsAt: future, note: '   ' }, now));
-    assert.equal(validateBooking({ startsAt: future, note: 'א'.repeat(500) }, now), null);
-    assert.ok(validateBooking({ startsAt: future, note: 'א'.repeat(501) }, now));
+  it('accepts an empty or short note and rejects one over 500 characters', () => {
+    assert.equal(validateBooking({ note: '' }), null);
+    assert.equal(validateBooking({ note: 'א'.repeat(500) }), null);
+    assert.ok(validateBooking({ note: 'א'.repeat(501) }));
   });
 });
 
@@ -148,14 +140,237 @@ describe('normalizePaymentUrl', () => {
 });
 
 describe('canTransition', () => {
-  it('allows only requested -> accepted/declined', () => {
-    const statuses = ['requested', 'accepted', 'declined', 'cancelled'];
-    const allowed = new Set(['requested>accepted', 'requested>declined']);
+  it('allows pending -> confirmed/declined/cancelled and confirmed -> cancelled only', () => {
+    const statuses = ['pending', 'confirmed', 'declined', 'cancelled', 'requested', 'accepted'];
+    const allowed = new Set(['pending>confirmed', 'pending>declined', 'pending>cancelled', 'confirmed>cancelled']);
     for (const from of statuses) {
       for (const to of statuses) {
         assert.equal(canTransition(from, to), allowed.has(`${from}>${to}`), `${from}>${to}`);
       }
     }
-    assert.equal(canTransition('constructor', 'accepted'), false);
+    assert.equal(canTransition('constructor', 'confirmed'), false);
+  });
+});
+
+describe('Jerusalem time', () => {
+  it('maps 16:00 to the right UTC instant across the March 2027 clock change', () => {
+    assert.equal(zonedToUtc('2027-03-25', 16 * 60).toISOString(), '2027-03-25T14:00:00.000Z');
+    assert.equal(zonedToUtc('2027-03-26', 16 * 60).toISOString(), '2027-03-26T13:00:00.000Z');
+  });
+  it('maps 16:00 to the right UTC instant across the October 2027 clock change', () => {
+    assert.equal(zonedToUtc('2027-10-30', 16 * 60).toISOString(), '2027-10-30T13:00:00.000Z');
+    assert.equal(zonedToUtc('2027-10-31', 16 * 60).toISOString(), '2027-10-31T14:00:00.000Z');
+  });
+  it('round-trips zonedToUtc and jerusalemParts on every grid time of a DST day', () => {
+    for (const day of ['2027-03-26', '2027-10-31', '2027-01-15', '2027-07-15']) {
+      for (let m = 6 * 60; m < 24 * 60; m += 15) {
+        const p = jerusalemParts(zonedToUtc(day, m));
+        assert.equal(p.day, day);
+        assert.equal(p.hour * 60 + p.minute, m, `${day} ${m}`);
+        assert.equal(p.weekday, weekdayOf(day));
+      }
+    }
+  });
+  it('maps 24:00 to midnight of the next day', () => {
+    assert.equal(jerusalemDay(zonedToUtc('2027-03-26', 24 * 60)), '2027-03-27');
+  });
+  it('uses the Israeli calendar day, not the UTC one', () => {
+    assert.equal(jerusalemDay(new Date('2027-01-14T22:30:00Z')), '2027-01-15');
+  });
+  it('adds days and finds weekdays (0 = Sunday)', () => {
+    assert.equal(addDays('2027-02-27', 2), '2027-03-01');
+    assert.equal(weekdayOf('2027-03-26'), 5);
+    assert.equal(weekdayOf('2027-10-31'), 0);
+  });
+});
+
+describe('parseTimeOfDay / parseDay', () => {
+  it('accepts grid times between 06:00 and 24:00', () => {
+    assert.equal(parseTimeOfDay('06:00'), 360);
+    assert.equal(parseTimeOfDay(' 16:45 '), 1005);
+    assert.equal(parseTimeOfDay('24:00'), 1440);
+  });
+  it('rejects off-grid, early, late and malformed times', () => {
+    for (const t of ['05:45', '16:10', '24:15', '16:60', '1600', '', 'ab:cd']) assert.equal(parseTimeOfDay(t), null, t);
+  });
+  it('accepts real dates only', () => {
+    assert.equal(parseDay('2027-02-28'), '2027-02-28');
+    assert.equal(parseDay('2027-02-29'), null);
+    assert.equal(parseDay('28/02/2027'), null);
+  });
+});
+
+describe('validateSettings', () => {
+  const ok = { buffer_min: 0, horizon_days: 30, min_notice_hours: 12, cancel_window_hours: 24, auto_confirm: false };
+  it('accepts values inside the limits', () => {
+    assert.equal(validateSettings(ok), null);
+    assert.equal(validateSettings({ ...ok, buffer_min: 60, horizon_days: 1, min_notice_hours: 0, cancel_window_hours: 72 }), null);
+  });
+  it('rejects values outside the limits or fractional', () => {
+    for (const bad of [{ buffer_min: 61 }, { horizon_days: 0 }, { min_notice_hours: 73 }, { cancel_window_hours: -1 }, { buffer_min: 7.5 }]) {
+      assert.ok(validateSettings({ ...ok, ...bad }), JSON.stringify(bad));
+    }
+  });
+});
+
+describe('computeSlots', () => {
+  // Sunday 2027-01-10, Israel is UTC+2. "now" is two days earlier.
+  const day = '2027-01-10';
+  const base: SlotInput = {
+    day,
+    now: new Date('2027-01-08T08:00:00Z'),
+    lessonMinutes: 60,
+    rules: [
+      { weekday: 0, start_min: 16 * 60, end_min: 18 * 60 },
+      { weekday: 0, start_min: 18 * 60 + 30, end_min: 20 * 60 },
+      { weekday: 1, start_min: 9 * 60, end_min: 12 * 60 },
+    ],
+    timeOff: [],
+    busy: [],
+    settings: { buffer_min: 0, horizon_days: 30, min_notice_hours: 12 },
+  };
+  const local = (input: SlotInput) =>
+    computeSlots(input).map((d) => {
+      const p = jerusalemParts(d);
+      return `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+    });
+
+  it('offers every 15 minutes in each range, with the break as a gap', () => {
+    assert.deepEqual(local(base), ['16:00', '16:15', '16:30', '16:45', '17:00', '18:30', '18:45', '19:00']);
+  });
+  it('returns UTC instants', () => {
+    assert.equal(computeSlots(base)[0].toISOString(), '2027-01-10T14:00:00.000Z');
+  });
+  it('drops a lesson too long to end inside a range', () => {
+    assert.deepEqual(local({ ...base, lessonMinutes: 90 }), ['16:00', '16:15', '16:30', '18:30']);
+    assert.deepEqual(local({ ...base, lessonMinutes: 180 }), []);
+  });
+  it('blocks a booking plus its buffer, and the buffer before it', () => {
+    const busy = [{ start: '2027-01-10T14:30:00Z', end: '2027-01-10T15:45:00Z' }]; // 16:30-17:30 + 15 min buffer
+    assert.deepEqual(local({ ...base, busy }), ['18:30', '18:45', '19:00']);
+    const later = [{ start: '2027-01-10T15:15:00Z', end: '2027-01-10T16:00:00Z' }]; // 17:15-18:00
+    assert.deepEqual(local({ ...base, busy: later }), ['16:00', '16:15', '18:30', '18:45', '19:00']);
+    // With a 15-minute buffer a 16:15 lesson would block until 17:30 > 17:15.
+    const withBuffer = { ...base, busy: later, settings: { ...base.settings, buffer_min: 15 } };
+    assert.deepEqual(local(withBuffer), ['16:00', '18:30', '18:45', '19:00']);
+  });
+  it('lets a slot start exactly when a blocked range ends', () => {
+    const busy = [{ start: '2027-01-10T14:00:00Z', end: '2027-01-10T15:00:00Z' }]; // 16:00-17:00
+    assert.deepEqual(local({ ...base, busy }), ['17:00', '18:30', '18:45', '19:00']);
+  });
+  it('frees the slot of a cancelled or declined booking', () => {
+    const busy = [
+      { start: '2027-01-10T14:00:00Z', end: '2027-01-10T16:00:00Z', status: 'cancelled' as const },
+      { start: '2027-01-10T16:30:00Z', end: '2027-01-10T17:30:00Z', status: 'declined' as const },
+    ];
+    assert.deepEqual(local({ ...base, busy }), local(base));
+    const active = busy.map((b) => ({ ...b, status: 'confirmed' as const }));
+    assert.deepEqual(local({ ...base, busy: active }), []);
+  });
+  it('returns nothing on a day off', () => {
+    assert.deepEqual(local({ ...base, timeOff: [{ first_day: '2027-01-09', last_day: '2027-01-10' }] }), []);
+    assert.equal(local({ ...base, timeOff: [{ first_day: '2027-01-11', last_day: '2027-01-12' }] }).length, 8);
+  });
+  it('stops at the horizon (today counts as day 0)', () => {
+    assert.equal(local({ ...base, settings: { ...base.settings, horizon_days: 3 } }).length, 8);
+    assert.deepEqual(local({ ...base, settings: { ...base.settings, horizon_days: 2 } }), []);
+    assert.deepEqual(local({ ...base, now: new Date('2027-01-11T08:00:00Z') }), []);
+  });
+  it('enforces the minimum notice', () => {
+    // 16:30 local = 14:30Z; 12 hours before is 02:30Z.
+    assert.deepEqual(local({ ...base, now: new Date('2027-01-10T02:30:00Z') }), ['16:30', '16:45', '17:00', '18:30', '18:45', '19:00']);
+    assert.deepEqual(local({ ...base, now: new Date('2027-01-10T02:31:00Z') }), ['16:45', '17:00', '18:30', '18:45', '19:00']);
+  });
+  it('uses the right UTC offset on both DST change days', () => {
+    const rules = [0, 5].map((weekday) => ({ weekday, start_min: 16 * 60, end_min: 17 * 60 }));
+    const march = computeSlots({ ...base, rules, day: '2027-03-26', now: new Date('2027-03-24T00:00:00Z') });
+    assert.equal(march[0].toISOString(), '2027-03-26T13:00:00.000Z');
+    const october = computeSlots({ ...base, rules, day: '2027-10-31', now: new Date('2027-10-29T00:00:00Z') });
+    assert.equal(october[0].toISOString(), '2027-10-31T14:00:00.000Z');
+  });
+});
+
+describe('busyWindow and slotCovered', () => {
+  // 23:30 on 2027-03-24 in Israel (UTC+2) is already 2027-03-24; horizon 2 days.
+  const now = new Date('2027-03-24T21:30:00Z');
+  const settings = { horizon_days: 2, buffer_min: 15 };
+  it('runs from now to the end of the last bookable day plus the buffer', () => {
+    const w = busyWindow(now, settings);
+    assert.equal(w.from, now.getTime());
+    // Last day is 2027-03-25; it ends at 2027-03-26 00:00 Israel = 2027-03-25T22:00Z.
+    assert.equal(new Date(w.to).toISOString(), '2027-03-25T22:15:00.000Z');
+  });
+  it('covers the last slot of the last day, including its buffer', () => {
+    const w = busyWindow(now, settings);
+    assert.equal(slotCovered(zonedToUtc('2027-03-25', 23 * 60), 60, 15, w), true);
+    assert.equal(slotCovered(zonedToUtc('2027-03-25', 23 * 60), 60, 30, w), false);
+  });
+  it('after midnight a window loaded the day before does not cover the new last day', () => {
+    const old = busyWindow(now, settings);
+    const later = new Date('2027-03-24T22:05:00Z'); // 00:05 on 2027-03-25
+    assert.equal(jerusalemDay(later), '2027-03-25');
+    const newLastDaySlot = zonedToUtc('2027-03-26', 9 * 60);
+    assert.equal(slotCovered(newLastDaySlot, 60, 15, old), false);
+    assert.equal(slotCovered(newLastDaySlot, 60, 15, busyWindow(later, settings)), true);
+  });
+  it('does not cover slots that start before the window', () => {
+    const w = busyWindow(now, settings);
+    assert.equal(slotCovered(new Date(now.getTime() - 60_000), 30, 0, w), false);
+  });
+});
+
+describe('gridHours', () => {
+  it('is 06-24 when every lesson fits', () => {
+    assert.deepEqual(gridHours([]), { first: 6, last: 24 });
+    assert.deepEqual(gridHours([{ startMin: 6 * 60, minutes: 60 }, { startMin: 23 * 60, minutes: 60 }]), { first: 6, last: 24 });
+  });
+  it('widens for a migrated lesson before 06:00 or past midnight', () => {
+    assert.deepEqual(gridHours([{ startMin: 4 * 60 + 30, minutes: 60 }]), { first: 4, last: 24 });
+    assert.deepEqual(gridHours([{ startMin: 23 * 60 + 30, minutes: 60 }]), { first: 6, last: 25 });
+  });
+});
+
+describe('canStudentCancel', () => {
+  const startsAt = '2027-01-10T14:00:00Z';
+  it('allows cancelling until the window starts', () => {
+    assert.equal(canStudentCancel(startsAt, 24, new Date('2027-01-09T13:59:00Z')), true);
+    assert.equal(canStudentCancel(startsAt, 24, new Date('2027-01-09T14:00:00Z')), false);
+    assert.equal(canStudentCancel(startsAt, 24, new Date('2027-01-09T14:01:00Z')), false);
+  });
+  it('with a zero window allows cancelling until the lesson starts', () => {
+    assert.equal(canStudentCancel(startsAt, 0, new Date('2027-01-10T13:59:00Z')), true);
+    assert.equal(canStudentCancel(startsAt, 0, new Date('2027-01-10T14:00:00Z')), false);
+  });
+});
+
+describe('canReview', () => {
+  const now = new Date('2027-01-10T12:00:00Z');
+  const past = '2027-01-10T11:00:00Z';
+  const future = '2027-01-10T13:00:00Z';
+  it('is true only for a confirmed lesson that has ended and was not reviewed', () => {
+    assert.equal(canReview({ status: 'confirmed', ends_at: past }, false, now), true);
+    assert.equal(canReview({ status: 'pending', ends_at: past }, false, now), false);
+    assert.equal(canReview({ status: 'cancelled', ends_at: past }, false, now), false);
+    assert.equal(canReview({ status: 'declined', ends_at: past }, false, now), false);
+    assert.equal(canReview({ status: 'confirmed', ends_at: future }, false, now), false);
+    assert.equal(canReview({ status: 'confirmed', ends_at: past }, true, now), false);
+  });
+});
+
+describe('averageRating', () => {
+  it('averages to one decimal and is null with no ratings', () => {
+    assert.equal(averageRating([]), null);
+    assert.equal(averageRating([5]), 5);
+    assert.equal(averageRating([5, 4, 4]), 4.3);
+    assert.equal(averageRating([1, 2]), 1.5);
+  });
+});
+
+describe('tutorShareUrl', () => {
+  it('builds a static-hosting link with the base path', () => {
+    assert.equal(
+      tutorShareUrl('https://k4vwm25nw7-code.github.io', '/yedalio', 'abc-123'),
+      'https://k4vwm25nw7-code.github.io/yedalio/tutor?id=abc-123',
+    );
   });
 });

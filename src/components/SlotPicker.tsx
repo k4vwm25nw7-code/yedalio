@@ -1,0 +1,170 @@
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { getBusy } from '@/lib/api';
+import {
+  addDays,
+  busyWindow,
+  computeSlots,
+  jerusalemDay,
+  slotCovered,
+  weekdayOf,
+  WEEKDAYS,
+  type AvailabilityRule,
+  type BusyRange,
+  type LessonType,
+  type TimeOff,
+  type TimeWindow,
+  type TutorSettings,
+} from '@/lib/domain';
+import { formatDayLabel, formatShortDay, formatTime } from '@/lib/format';
+import { useNow } from '@/lib/useNow';
+
+import { colors, ui } from './theme';
+
+type Props = {
+  tutorId: string;
+  settings: TutorSettings;
+  lessonType: LessonType;
+  rules: AvailabilityRule[];
+  timeOff: TimeOff[];
+  // When rescheduling: the booking being moved does not block its own slots,
+  // and its current start is not offered (moving there would change nothing).
+  excludeStart?: string;
+  onSelect: (startsAt: string) => void;
+};
+
+type Loaded = { busy: BusyRange[]; range: TimeWindow };
+
+// Date strip for the booking horizon plus the free slots of the chosen day.
+// Busy ranges are refetched whenever the screen gains focus and whenever the
+// Israel day changes (the strip then moves on by a day); slots for every day
+// are computed locally with the same rules as the server (free_slots_at),
+// against a clock that keeps ticking while the screen is open. Only slots
+// inside the loaded window are shown.
+export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excludeStart, onSelect }: Props) {
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [chosenDay, setChosenDay] = useState<string | null>(null);
+  const now = useNow();
+  const today = now ? jerusalemDay(now) : null;
+  const { horizon_days: horizonDays, buffer_min: bufferMin } = settings;
+
+  // "now" is only known on the client, so it is read in the effect, never during render.
+  useFocusEffect(
+    useCallback(() => {
+      if (!today) return;
+      let active = true;
+      const range = busyWindow(new Date(), { horizon_days: horizonDays, buffer_min: bufferMin });
+      getBusy(tutorId, new Date(range.from), new Date(range.to)).then(
+        (busy) => {
+          if (!active) return;
+          setLoaded({ busy, range });
+          setFailed(false);
+        },
+        () => active && setFailed(true),
+      );
+      return () => {
+        active = false;
+      };
+    }, [tutorId, horizonDays, bufferMin, today]),
+  );
+
+  const days = useMemo(() => {
+    if (!loaded || !now) return [];
+    const busy = loaded.busy.filter((b) => excludeStart === undefined || Date.parse(b.start) !== Date.parse(excludeStart));
+    const today = jerusalemDay(now);
+    return Array.from({ length: settings.horizon_days }, (_, i) => {
+      const day = addDays(today, i);
+      const slots = computeSlots({
+        day,
+        now,
+        lessonMinutes: lessonType.minutes,
+        rules,
+        timeOff,
+        busy,
+        settings,
+      }).filter(
+        (slot) =>
+          slotCovered(slot, lessonType.minutes, settings.buffer_min, loaded.range) &&
+          (excludeStart === undefined || slot.getTime() !== Date.parse(excludeStart)),
+      );
+      return { day, slots };
+    });
+  }, [loaded, now, excludeStart, lessonType.minutes, rules, timeOff, settings]);
+
+  if (failed) return <Text style={ui.error}>לא הצלחנו לטעון את המועדים הפנויים</Text>;
+  if (!loaded || !now) return <ActivityIndicator />;
+
+  const firstOpen = days.find((d) => d.slots.length > 0)?.day ?? null;
+  if (!firstOpen) return <Text style={ui.muted}>אין כרגע מועדים פנויים.</Text>;
+  const day = days.find((d) => d.day === chosenDay && d.slots.length > 0) ?? days.find((d) => d.day === firstOpen)!;
+
+  return (
+    <View style={styles.wrap}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+        {days.map((d) => {
+          const open = d.slots.length > 0;
+          const selected = d.day === day.day;
+          return (
+            <Pressable
+              key={d.day}
+              accessibilityRole="button"
+              accessibilityState={{ selected, disabled: !open }}
+              accessibilityLabel={formatDayLabel(d.day)}
+              disabled={!open}
+              onPress={() => setChosenDay(d.day)}
+              style={[styles.day, selected && styles.daySelected, !open && styles.dayClosed]}>
+              <Text style={[styles.dayName, selected && styles.selectedText]}>{WEEKDAYS[weekdayOf(d.day)]}</Text>
+              <Text style={[styles.dayDate, selected && styles.selectedText]}>{formatShortDay(d.day)}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      <Text style={ui.muted}>{formatDayLabel(day.day)} · שעון ישראל</Text>
+      <View style={styles.grid}>
+        {day.slots.map((slot) => (
+          <Pressable
+            key={slot.toISOString()}
+            accessibilityRole="button"
+            onPress={() => onSelect(slot.toISOString())}
+            style={styles.slot}>
+            <Text style={styles.slotText}>{formatTime(slot)}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: { gap: 10 },
+  strip: { gap: 8 },
+  day: {
+    width: 56,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    backgroundColor: colors.background,
+  },
+  daySelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  dayClosed: { opacity: 0.35 },
+  dayName: { fontSize: 13, color: colors.muted },
+  dayDate: { fontSize: 16, fontWeight: '600', color: colors.text },
+  selectedText: { color: '#fff' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  slot: {
+    minWidth: 72,
+    minHeight: 40,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  slotText: { fontSize: 15, fontWeight: '600', color: colors.primary },
+});
