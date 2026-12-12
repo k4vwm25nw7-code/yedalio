@@ -1,13 +1,18 @@
-import { Link } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import { useEffect, useState, type ReactNode } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
+import { Enter } from '@/components/Enter';
 import { Field } from '@/components/Field';
+import { PressableScale } from '@/components/PressableScale';
+import { backTo, ScreenShell } from '@/components/ScreenShell';
+import { Banner, GroupLabel, Section } from '@/components/Section';
+import { Segmented } from '@/components/Segmented';
 import { SignInPrompt } from '@/components/SignInPrompt';
 import { EmptyState, ErrorState, LoadingState } from '@/components/States';
-import { colors, fonts, radius, type, ui } from '@/components/theme';
+import { colors, fonts, radius, space, type, ui } from '@/components/theme';
 import {
   addLessonType,
   addRule,
@@ -43,10 +48,30 @@ import {
 // lesson_types.price_ils is a Postgres integer; any positive value is valid (as in v1).
 const MAX_PRICE_ILS = 2147483647;
 
+function Shell({ children }: { children: ReactNode }) {
+  return (
+    <ScreenShell title="זמינות ויומן" subtitle="כל השעות לפי שעון ישראל." back={backTo('/dashboard')}>
+      {children}
+    </ScreenShell>
+  );
+}
+
 export default function AvailabilityScreen() {
   const { session, loading } = useAuth();
-  if (loading) return null;
-  if (!session) return <SignInPrompt message="כדי לנהל את היומן יש להתחבר." />;
+  if (loading) {
+    return (
+      <Shell>
+        <LoadingState label="טוענים את היומן" sections={3} />
+      </Shell>
+    );
+  }
+  if (!session) {
+    return (
+      <Shell>
+        <SignInPrompt message="כדי לנהל את היומן יש להתחבר." />
+      </Shell>
+    );
+  }
   // Keyed by user so switching accounts drops the previous user's data.
   return <Availability key={session.user.id} userId={session.user.id} />;
 }
@@ -68,17 +93,59 @@ function saveError(e: unknown): string {
 
 function RemoveButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`מחיקת ${label}`} onPress={onPress} hitSlop={8}>
+    <PressableScale
+      accessibilityRole="button"
+      accessibilityLabel={`מחיקת ${label}`}
+      onPress={onPress}
+      hitSlop={6}
+      style={styles.iconButton}>
       <Text style={styles.remove}>✕</Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 
 function EditButton({ label, onPress }: { label: string; onPress: () => void }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`עריכת ${label}`} onPress={onPress} hitSlop={8}>
+    <PressableScale
+      accessibilityRole="button"
+      accessibilityLabel={`עריכת ${label}`}
+      onPress={onPress}
+      hitSlop={6}
+      style={styles.iconButton}>
       <Text style={styles.edit}>✎</Text>
-    </Pressable>
+    </PressableScale>
+  );
+}
+
+// One saved item (a lesson type, days off) with its edit and delete buttons.
+function ItemRow({ title, meta, label, onEdit, onRemove }: {
+  title: string;
+  meta?: string;
+  label: string;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <View style={styles.item}>
+      <View style={styles.itemText}>
+        <Text style={styles.itemTitle}>{title}</Text>
+        {meta ? <Text style={ui.muted}>{meta}</Text> : null}
+      </View>
+      <View style={styles.itemActions}>
+        <EditButton label={label} onPress={onEdit} />
+        <RemoveButton label={label} onPress={onRemove} />
+      </View>
+    </View>
+  );
+}
+
+// The add/edit form under a section's items.
+function FormPanel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <View style={styles.panel}>
+      <GroupLabel>{title}</GroupLabel>
+      {children}
+    </View>
   );
 }
 
@@ -86,8 +153,8 @@ function EditButton({ label, onPress }: { label: string; onPress: () => void }) 
 function FormButtons({ editing, onSubmit, onCancel }: { editing: boolean; onSubmit: () => void; onCancel: () => void }) {
   return (
     <View style={ui.row}>
-      <Button title={editing ? 'שמירה' : 'הוספה'} variant="secondary" onPress={onSubmit} />
-      {editing ? <Button title="ביטול עריכה" variant="secondary" onPress={onCancel} /> : null}
+      <Button title={editing ? 'שמירה' : 'הוספה'} onPress={onSubmit} />
+      {editing ? <Button title="ביטול עריכה" variant="ghost" onPress={onCancel} /> : null}
     </View>
   );
 }
@@ -108,22 +175,17 @@ function Availability({ userId }: { userId: string }) {
   }, [userId]);
 
   if (!data) {
-    return error ? (
-      <View style={ui.screen}>
-        <ErrorState message={error} />
-      </View>
-    ) : (
-      <LoadingState />
-    );
+    return <Shell>{error ? <ErrorState message={error} /> : <LoadingState label="טוענים את היומן" sections={3} />}</Shell>;
   }
   if (!data.tutor) {
     return (
-      <View style={ui.screen}>
-        <EmptyState title="עדיין אין לך פרופיל מורה." />
-        <Link href="/become-tutor" style={ui.link}>
-          הצטרפות כמורה
-        </Link>
-      </View>
+      <Shell>
+        <EmptyState
+          title="עדיין אין לך פרופיל מורה."
+          hint="אחרי שממלאים פרופיל מגדירים כאן שעות פעילות וסוגי שיעורים."
+          action={{ title: 'הצטרפות כמורה', onPress: () => router.push('/become-tutor'), primary: true }}
+        />
+      </Shell>
     );
   }
 
@@ -141,17 +203,21 @@ function Availability({ userId }: { userId: string }) {
   }
 
   return (
-    <ScrollView>
-      <View style={ui.screen}>
-        <Text style={ui.title}>זמינות ויומן</Text>
-        <Text style={ui.muted}>כל השעות לפי שעון ישראל.</Text>
-        {error ? <Text style={ui.error}>{error}</Text> : null}
+    <Shell>
+      {error ? <Banner tone="danger" message={error} /> : null}
+      <Enter>
         <WeeklyHours userId={userId} calendar={data.calendar} run={run} />
+      </Enter>
+      <Enter index={1}>
         <LessonTypes userId={userId} calendar={data.calendar} run={run} />
+      </Enter>
+      <Enter index={2}>
         <DaysOff userId={userId} calendar={data.calendar} run={run} />
+      </Enter>
+      <Enter index={3}>
         <Rules key={JSON.stringify(settingsOf(data.tutor))} userId={userId} tutor={data.tutor} run={run} />
-      </View>
-    </ScrollView>
+      </Enter>
+    </Shell>
   );
 }
 
@@ -190,31 +256,30 @@ function WeeklyHours({ userId, calendar, run }: SectionProps) {
   }
 
   return (
-    <View style={styles.section}>
-      <Text style={ui.heading}>שעות פעילות שבועיות</Text>
-      <Text style={ui.muted}>אפשר כמה טווחים ביום; הזמן שביניהם הוא הפסקה.</Text>
-      {WEEKDAYS.map((name, day) => {
-        const ranges = calendar.rules.filter((r) => r.weekday === day);
-        return (
-          <View key={name} style={styles.weekday}>
-            <Text style={styles.weekdayName}>{name}</Text>
-            <View style={[ui.row, styles.flex]}>
-              {ranges.length === 0 ? <Text style={ui.muted}>סגור</Text> : null}
-              {ranges.map((r) => (
-                <View key={r.id} style={styles.pill}>
-                  <Text style={styles.pillText}>
-                    {formatTimeOfDay(r.start_min)}–{formatTimeOfDay(r.end_min)}
-                  </Text>
-                  <EditButton label="טווח" onPress={() => edit(r)} />
-                  <RemoveButton label="טווח" onPress={() => run(() => deleteRule(r.id))} />
-                </View>
-              ))}
+    <Section title="שעות פעילות שבועיות" hint="אפשר כמה טווחים ביום; הזמן שביניהם הוא הפסקה.">
+      <View>
+        {WEEKDAYS.map((name, day) => {
+          const ranges = calendar.rules.filter((r) => r.weekday === day);
+          return (
+            <View key={name} style={styles.weekday}>
+              <Text style={styles.weekdayName}>{name}</Text>
+              <View style={[ui.row, styles.flex]}>
+                {ranges.length === 0 ? <Text style={styles.closed}>סגור</Text> : null}
+                {ranges.map((r) => (
+                  <View key={r.id} style={styles.pill}>
+                    <Text style={styles.pillText}>
+                      {formatTimeOfDay(r.start_min)}–{formatTimeOfDay(r.end_min)}
+                    </Text>
+                    <EditButton label="טווח" onPress={() => edit(r)} />
+                    <RemoveButton label="טווח" onPress={() => run(() => deleteRule(r.id))} />
+                  </View>
+                ))}
+              </View>
             </View>
-          </View>
-        );
-      })}
-      <View style={ui.card}>
-        <Text style={styles.label}>{editingId ? 'עריכת טווח' : 'הוספת טווח'}</Text>
+          );
+        })}
+      </View>
+      <FormPanel title={editingId ? 'עריכת טווח' : 'הוספת טווח'}>
         <View style={ui.row}>
           {WEEKDAYS.map((name, day) => (
             <Chip key={name} label={name} selected={weekday === day} onPress={() => setWeekday(day)} />
@@ -230,8 +295,8 @@ function WeeklyHours({ userId, calendar, run }: SectionProps) {
         </View>
         {invalid ? <Text style={ui.error}>{invalid}</Text> : null}
         <FormButtons editing={editingId !== null} onSubmit={submit} onCancel={() => setEditingId(null)} />
-      </View>
-    </View>
+      </FormPanel>
+    </Section>
   );
 }
 
@@ -274,26 +339,23 @@ function LessonTypes({ userId, calendar, run }: SectionProps) {
   }
 
   return (
-    <View style={styles.section}>
-      <Text style={ui.heading}>סוגי שיעורים ומחירים</Text>
+    <Section title="סוגי שיעורים ומחירים">
       {calendar.lessonTypes.length === 0 ? (
         <EmptyState title="אין עדיין סוגי שיעורים; בלעדיהם אי אפשר להזמין אצלך." />
       ) : null}
       {calendar.lessonTypes.map((t) => (
-        <View key={t.id} style={[ui.card, styles.line]}>
-          <Text style={ui.text}>
-            {t.name} · {t.minutes} דקות · ₪{t.price_ils}
-          </Text>
-          <View style={ui.row}>
-            <EditButton label={t.name} onPress={() => edit(t)} />
-            <RemoveButton label={t.name} onPress={() => run(() => deleteLessonType(t.id))} />
-          </View>
-        </View>
+        <ItemRow
+          key={t.id}
+          title={t.name}
+          meta={`${t.minutes} דקות · ₪${t.price_ils}`}
+          label={t.name}
+          onEdit={() => edit(t)}
+          onRemove={() => run(() => deleteLessonType(t.id))}
+        />
       ))}
-      <View style={ui.card}>
-        <Text style={styles.label}>{editingId ? 'עריכת סוג שיעור' : 'הוספת סוג שיעור'}</Text>
+      <FormPanel title={editingId ? 'עריכת סוג שיעור' : 'הוספת סוג שיעור'}>
         <Field label="שם" value={name} onChangeText={setName} maxLength={60} placeholder="שיעור פרטי" />
-        <Text style={styles.label}>משך (דקות)</Text>
+        <GroupLabel>משך (דקות)</GroupLabel>
         <View style={ui.row}>
           {LESSON_MINUTES.map((m) => (
             <Chip key={m} label={String(m)} selected={minutes === m} onPress={() => setMinutes(m)} />
@@ -302,8 +364,8 @@ function LessonTypes({ userId, calendar, run }: SectionProps) {
         <Field label="מחיר (₪)" value={price} onChangeText={setPrice} inputMode="numeric" />
         {invalid ? <Text style={ui.error}>{invalid}</Text> : null}
         <FormButtons editing={editingId !== null} onSubmit={submit} onCancel={reset} />
-      </View>
-    </View>
+      </FormPanel>
+    </Section>
   );
 }
 
@@ -344,19 +406,18 @@ function DaysOff({ userId, calendar, run }: SectionProps) {
   }
 
   return (
-    <View style={styles.section}>
-      <Text style={ui.heading}>ימי חופש</Text>
+    <Section title="ימי חופש" hint="בימים האלה לא יוצעו מועדים.">
       {calendar.timeOff.length === 0 ? <EmptyState title="אין ימי חופש מתוכננים." /> : null}
       {calendar.timeOff.map((t) => (
-        <View key={t.id} style={[ui.card, styles.line]}>
-          <Text style={ui.text}>{t.first_day === t.last_day ? t.first_day : `${t.first_day} – ${t.last_day}`}</Text>
-          <View style={ui.row}>
-            <EditButton label="ימי חופש" onPress={() => edit(t)} />
-            <RemoveButton label="ימי חופש" onPress={() => run(() => deleteTimeOff(t.id))} />
-          </View>
-        </View>
+        <ItemRow
+          key={t.id}
+          title={t.first_day === t.last_day ? t.first_day : `${t.first_day} – ${t.last_day}`}
+          label="ימי חופש"
+          onEdit={() => edit(t)}
+          onRemove={() => run(() => deleteTimeOff(t.id))}
+        />
       ))}
-      <View style={ui.card}>
+      <FormPanel title={editingId ? 'עריכת ימי חופש' : 'הוספת ימי חופש'}>
         <View style={styles.pair}>
           <View style={styles.flex}>
             <Field label="מתאריך" value={first} onChangeText={setFirst} placeholder="YYYY-MM-DD" style={styles.ltr} />
@@ -373,8 +434,8 @@ function DaysOff({ userId, calendar, run }: SectionProps) {
         </View>
         {invalid ? <Text style={ui.error}>{invalid}</Text> : null}
         <FormButtons editing={editingId !== null} onSubmit={submit} onCancel={reset} />
-      </View>
-    </View>
+      </FormPanel>
+    </Section>
   );
 }
 
@@ -415,8 +476,7 @@ function Rules({ userId, tutor, run }: { userId: string; tutor: Tutor; run: Sect
   }
 
   return (
-    <View style={styles.section}>
-      <Text style={ui.heading}>כללי הזמנה</Text>
+    <Section title="כללי הזמנה">
       {(Object.keys(SETTINGS_LIMITS) as NumericSetting[]).map((key) => (
         <Field
           key={key}
@@ -430,37 +490,84 @@ function Rules({ userId, tutor, run }: { userId: string; tutor: Tutor; run: Sect
           hint={`${SETTINGS_LIMITS[key].min}–${SETTINGS_LIMITS[key].max}`}
         />
       ))}
-      <Text style={styles.label}>אישור הזמנות</Text>
-      <View style={ui.row}>
-        <Chip label="אישור ידני" selected={!autoConfirm} onPress={() => setAutoConfirm(false)} />
-        <Chip label="אישור אוטומטי" selected={autoConfirm} onPress={() => setAutoConfirm(true)} />
-      </View>
-      {invalid ? <Text style={ui.error}>{invalid}</Text> : null}
-      {saved ? <Text style={ui.success}>נשמר.</Text> : null}
-      <Button title="שמירת הכללים" onPress={save} />
-    </View>
+      <GroupLabel>אישור הזמנות</GroupLabel>
+      <Segmented
+        label="אישור הזמנות"
+        options={[
+          { value: 'manual', label: 'אישור ידני' },
+          { value: 'auto', label: 'אישור אוטומטי' },
+        ]}
+        value={autoConfirm ? 'auto' : 'manual'}
+        onChange={(v) => setAutoConfirm(v === 'auto')}
+      />
+      {invalid ? <Banner tone="danger" message={invalid} /> : null}
+      {saved ? <Banner tone="success" message="נשמר." /> : null}
+      <Button title="שמירת הכללים" onPress={save} block />
+    </Section>
   );
 }
 
 const styles = StyleSheet.create({
-  section: { gap: 8, marginTop: 8 },
-  label: { ...type.label, color: colors.text },
-  weekday: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36 },
+  weekday: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    minHeight: 48,
+    paddingVertical: space.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
   weekdayName: { ...type.body, width: 52, fontSize: 15, fontWeight: fonts.medium, color: colors.text },
+  closed: { ...type.small, color: colors.muted },
   flex: { flex: 1 },
-  pair: { flexDirection: 'row', gap: 8 },
+  pair: { flexDirection: 'row', gap: space.sm },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    gap: space.xs,
+    paddingStart: space.md,
+    paddingEnd: space.xs,
+    paddingVertical: 2,
     borderRadius: radius.pill,
     backgroundColor: colors.primaryTint,
   },
-  pillText: { ...type.small, fontWeight: fonts.medium, color: colors.primary, writingDirection: 'ltr' },
-  line: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  remove: { ...type.body, color: colors.danger, paddingHorizontal: 4 },
-  edit: { ...type.body, color: colors.primary, paddingHorizontal: 4 },
+  pillText: {
+    ...type.small,
+    fontWeight: fonts.medium,
+    color: colors.primary,
+    writingDirection: 'ltr',
+    fontVariant: ['tabular-nums'],
+  },
+  item: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    minHeight: 56,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+  },
+  itemText: { flex: 1, gap: 2, alignItems: 'flex-start' },
+  itemTitle: { ...type.body, fontWeight: fonts.medium, color: colors.text },
+  itemActions: { flexDirection: 'row', gap: space.xs },
+  iconButton: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.pill,
+    backgroundColor: colors.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  remove: { ...type.small, color: colors.danger },
+  edit: { ...type.body, color: colors.primary },
+  panel: {
+    gap: space.md,
+    padding: space.md,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderStyle: 'dashed',
+  },
   ltr: { textAlign: 'left' },
 });
