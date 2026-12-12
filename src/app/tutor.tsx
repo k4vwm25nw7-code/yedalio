@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { Dimensions, Platform, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Extrapolation,
   interpolate,
@@ -20,7 +20,7 @@ import { Avatar } from '@/components/Avatar';
 import { Badge } from '@/components/Badge';
 import { BottomSheet } from '@/components/BottomSheet';
 import { Chip } from '@/components/Chip';
-import { clearExpandOrigin, flightBetween, peekExpandOrigin, rectOf } from '@/components/expand';
+import { clearExpandOrigin, flightBetween, peekExpandOrigin, rectOf, type Rect } from '@/components/expand';
 import { Glass } from '@/components/Glass';
 import {
   COLLAPSE_DISTANCE,
@@ -28,13 +28,13 @@ import {
   crossfade,
   expand,
   PARALLAX,
-  quick,
 } from '@/components/motion';
 import { NavMenu } from '@/components/NavMenu';
 import { PressableScale } from '@/components/PressableScale';
 import { ReviewList } from '@/components/ReviewList';
 import { SlotPicker } from '@/components/SlotPicker';
-import { EmptyState, LoadingState } from '@/components/States';
+import { Skeleton, useShimmer } from '@/components/Skeleton';
+import { EmptyState } from '@/components/States';
 import { modeLabel } from '@/components/TutorCard';
 import { colors, fonts, heroGradient, radius, shadow, space, type, ui } from '@/components/theme';
 import { getCalendar, getTutor, listReviews, type Calendar, type Review } from '@/lib/api';
@@ -43,9 +43,29 @@ import { tutorShareUrl, type Tutor } from '@/lib/domain';
 
 const HERO_HEIGHT = 272;
 const HERO_AVATAR = 104;
+const HERO_NAME_HEIGHT = 34;
 const BAR_HEIGHT = 56;
 const CTA_BAR = 56 + space.md * 2;
 const webScrollHide = { scrollbarWidth: 'none' };
+
+function estimateHeroDest(topInset: number, width: number): { avatar: Rect; name: Rect } {
+  const centerX = width / 2;
+  const avatarTop = topInset + BAR_HEIGHT + space.md;
+  const avatar: Rect = {
+    x: centerX - HERO_AVATAR / 2,
+    y: avatarTop,
+    width: HERO_AVATAR,
+    height: HERO_AVATAR,
+  };
+  const nameTop = avatarTop + HERO_AVATAR + space.sm;
+  const name: Rect = {
+    x: space.lg,
+    y: nameTop,
+    width: width - space.lg * 2,
+    height: HERO_NAME_HEIGHT,
+  };
+  return { avatar, name };
+}
 
 function animateExpandIn(progress: SharedValue<number>, reduce: boolean) {
   'worklet';
@@ -82,21 +102,16 @@ function DetailRow({ label, value }: { label: string; value: string }) {
   if (!value) return null;
   return (
     <View style={styles.detailRow}>
-      <Text style={styles.detailValue}>{value}</Text>
       <Text style={styles.detailLabel}>{label}</Text>
+      <Text style={styles.detailValue}>{value}</Text>
     </View>
   );
 }
 
 function ProfileDetails({ tutor }: { tutor: Tutor }) {
   const mode = modeLabel(tutor);
-  const levels = tutor.levels.join(' · ');
-  const regions =
-    tutor.regions.length === 0
-      ? ''
-      : tutor.regions.length === 1
-        ? tutor.regions[0]
-        : `${tutor.regions[0]} · +${tutor.regions.length - 1}`;
+  const levels = tutor.levels.join(', ');
+  const regions = tutor.regions.join(', ');
   const rows = [
     { label: 'רמות', value: levels },
     { label: 'אזורים', value: regions },
@@ -112,6 +127,70 @@ function ProfileDetails({ tutor }: { tutor: Tutor }) {
           <DetailRow label={row.label} value={row.value} />
         </View>
       ))}
+    </View>
+  );
+}
+
+function HeroSkeleton({ shimmer, topInset }: { shimmer: SharedValue<number>; topInset: number }) {
+  return (
+    <View
+      style={[
+        styles.heroInner,
+        { paddingTop: topInset + BAR_HEIGHT + space.md, paddingBottom: radius.xl + space.md },
+      ]}>
+      <Skeleton shimmer={shimmer} onBrand style={styles.heroSkeletonAvatar} />
+      <Skeleton shimmer={shimmer} onBrand style={styles.heroSkeletonName} />
+      <View style={styles.heroChipRow}>
+        <Skeleton shimmer={shimmer} onBrand style={styles.heroSkeletonChip} />
+        <Skeleton shimmer={shimmer} onBrand style={styles.heroSkeletonChip} />
+      </View>
+      <Skeleton shimmer={shimmer} onBrand style={styles.heroSkeletonPrice} />
+    </View>
+  );
+}
+
+function ProfileBodySkeleton({ shimmer }: { shimmer: SharedValue<number> }) {
+  return (
+    <>
+      <View style={styles.about}>
+        <Skeleton shimmer={shimmer} style={styles.skeletonSectionTitle} />
+        <Skeleton shimmer={shimmer} style={styles.skeletonBioLine} />
+        <Skeleton shimmer={shimmer} style={styles.skeletonBioLineShort} />
+      </View>
+      <View style={styles.detailsCard}>
+        <View style={{ paddingHorizontal: space.lg, paddingBottom: space.sm }}>
+          <Skeleton shimmer={shimmer} style={styles.skeletonSectionTitle} />
+        </View>
+        {Array.from({ length: 3 }, (_, i) => (
+          <View key={i}>
+            {i > 0 ? <View style={styles.hairline} /> : null}
+            <View style={styles.detailRow}>
+              <Skeleton shimmer={shimmer} style={styles.skeletonDetailLabel} />
+              <Skeleton shimmer={shimmer} style={styles.skeletonDetailValue} />
+            </View>
+          </View>
+        ))}
+      </View>
+      <View style={{ gap: space.sm }}>
+        <Skeleton shimmer={shimmer} style={styles.skeletonSectionTitle} />
+        <Skeleton shimmer={shimmer} style={styles.skeletonReview} />
+        <Skeleton shimmer={shimmer} style={styles.skeletonReview} />
+      </View>
+    </>
+  );
+}
+
+function CtaSkeleton({ shimmer, bottomInset }: { shimmer: SharedValue<number>; bottomInset: number }) {
+  return (
+    <View style={[styles.cta, { paddingBottom: bottomInset + space.md }]} pointerEvents="none">
+      <Glass tone="light" style={StyleSheet.absoluteFill} />
+      <View style={[styles.ctaButton, styles.ctaSkeletonButton]}>
+        <View style={styles.ctaSkeletonCopy}>
+          <Skeleton shimmer={shimmer} style={styles.skeletonCtaTitle} />
+          <Skeleton shimmer={shimmer} style={styles.skeletonCtaSub} />
+        </View>
+        <Skeleton shimmer={shimmer} style={styles.skeletonCtaPrice} />
+      </View>
     </View>
   );
 }
@@ -163,21 +242,32 @@ function TutorProfile({ id }: { id?: string }) {
   const expandOrigin = useMemo(() => (id ? peekExpandOrigin(id) : null), [id]);
   const reduce = useReducedMotion();
   const hasExpand = expandOrigin !== null;
+  const { top, bottom } = useSafeAreaInsets();
+  const shimmer = useShimmer();
+
+  const initialFlight = useMemo(() => {
+    if (!expandOrigin) return null;
+    const dest = estimateHeroDest(top, Dimensions.get('window').width);
+    return {
+      av: flightBetween(expandOrigin.avatar, dest.avatar),
+      nm: flightBetween(expandOrigin.name, dest.name),
+    };
+  }, [expandOrigin, top]);
+
   const expandProgress = useSharedValue(hasExpand ? 0 : 1);
-  const nameAvDx = useSharedValue(0);
-  const nameAvDy = useSharedValue(0);
-  const nameScale = useSharedValue(1);
-  const avatarDx = useSharedValue(0);
-  const avatarDy = useSharedValue(0);
-  const avatarScale = useSharedValue(1);
+  const nameAvDx = useSharedValue(initialFlight?.nm.dx ?? 0);
+  const nameAvDy = useSharedValue(initialFlight?.nm.dy ?? 0);
+  const nameScale = useSharedValue(initialFlight?.nm.scale ?? 1);
+  const avatarDx = useSharedValue(initialFlight?.av.dx ?? 0);
+  const avatarDy = useSharedValue(initialFlight?.av.dy ?? 0);
+  const avatarScale = useSharedValue(initialFlight?.av.scale ?? 1);
+  const fetchFade = useSharedValue(0);
 
   const avatarRef = useRef<ComponentRef<typeof View>>(null);
   const nameRef = useRef<ComponentRef<typeof Text>>(null);
-  const heroLaidOut = useRef(false);
   const layoutPending = useRef({ avatar: false, name: false });
-  const flightReady = useSharedValue(hasExpand ? 0 : 1);
+  const layoutSynced = useRef(!hasExpand);
 
-  const { top, bottom } = useSafeAreaInsets();
   const scrollY = useSharedValue(0);
 
   useEffect(() => {
@@ -196,6 +286,19 @@ function TutorProfile({ id }: { id?: string }) {
     };
   }, [id]);
 
+  useLayoutEffect(() => {
+    if (!hasExpand) return;
+    runOnUI(animateExpandIn)(expandProgress, reduce);
+  }, [hasExpand, reduce, expandProgress]);
+
+  useLayoutEffect(() => {
+    if (data !== undefined && data !== null) {
+      fetchFade.value = reduce ? 1 : withTiming(1, crossfade);
+    } else {
+      fetchFade.value = 0;
+    }
+  }, [data, reduce, fetchFade]);
+
   const onScroll = useAnimatedScrollHandler((e) => {
     scrollY.value = e.contentOffset.y;
   });
@@ -206,16 +309,13 @@ function TutorProfile({ id }: { id?: string }) {
 
   function onHeroPieceLayout(part: 'avatar' | 'name') {
     layoutPending.current[part] = true;
-    tryExpand();
-  }
-
-  function tryExpand() {
-    if (!expandOrigin || heroLaidOut.current) return;
+    if (!expandOrigin || layoutSynced.current) return;
     if (!layoutPending.current.avatar || !layoutPending.current.name) return;
     const avatarRect = rectOf(avatarRef.current);
     const nameRect = rectOf(nameRef.current);
     if (!avatarRect || !nameRect) return;
-    heroLaidOut.current = true;
+    if (expandProgress.value > 0.08) return;
+    layoutSynced.current = true;
     const av = flightBetween(expandOrigin.avatar, avatarRect);
     const nm = flightBetween(expandOrigin.name, nameRect);
     avatarDx.value = av.dx;
@@ -224,8 +324,6 @@ function TutorProfile({ id }: { id?: string }) {
     nameAvDx.value = nm.dx;
     nameAvDy.value = nm.dy;
     nameScale.value = nm.scale;
-    flightReady.value = reduce ? 1 : withTiming(1, quick);
-    runOnUI(animateExpandIn)(expandProgress, reduce);
   }
 
   const stageStyle = useAnimatedStyle(() => {
@@ -239,9 +337,6 @@ function TutorProfile({ id }: { id?: string }) {
       transform: [{ translateY: y > 0 ? y * PARALLAX : y / 2 }],
     };
   });
-  const heroMountStyle = useAnimatedStyle(() => ({
-    opacity: flightReady.value,
-  }));
   const heroTitleStyle = useAnimatedStyle(() => {
     const y = Math.max(scrollY.value, 0);
     const opacity = interpolate(y, [0, COLLAPSE_DISTANCE * 0.85], [1, 0], Extrapolation.CLAMP);
@@ -288,6 +383,12 @@ function TutorProfile({ id }: { id?: string }) {
       ? expandProgress.value
       : interpolate(expandProgress.value, [0, 0.45, 1], [0, 0, 1], Extrapolation.CLAMP),
   }));
+  const loadedFade = useAnimatedStyle(() => ({ opacity: fetchFade.value }));
+  const heroExtraFade = useAnimatedStyle(() => ({
+    opacity: reduce
+      ? expandProgress.value
+      : interpolate(expandProgress.value, [0.25, 0.75], [0, 1], Extrapolation.CLAMP),
+  }));
 
   function goBack() {
     if (hasExpand) {
@@ -312,12 +413,17 @@ function TutorProfile({ id }: { id?: string }) {
       </View>
     );
   }
-  if (data === undefined) return <LoadingState />;
 
-  const { tutor, calendar, reviews } = data;
-  const lessonType = calendar.lessonTypes.find((t) => t.id === typeId) ?? calendar.lessonTypes[0];
-  const canBook = tutor.status === 'approved' && lessonType;
-  const priceLabel = tutor.price_ils !== null ? `₪${tutor.price_ils}` : null;
+  const loading = data === undefined;
+  const heroTutor = data?.tutor ?? expandOrigin?.tutor ?? null;
+  const displayName = heroTutor?.display_name ?? '';
+  const heroPriceLabel =
+    heroTutor?.price_ils !== null && heroTutor?.price_ils !== undefined ? `₪${heroTutor.price_ils}` : null;
+
+  const calendar = data?.calendar;
+  const lessonType = calendar?.lessonTypes.find((t) => t.id === typeId) ?? calendar?.lessonTypes[0];
+  const canBook = data ? data.tutor.status === 'approved' && !!lessonType : false;
+  const priceLabel = data && data.tutor.price_ils !== null ? `₪${data.tutor.price_ils}` : null;
 
   return (
     <View style={styles.screen}>
@@ -329,42 +435,58 @@ function TutorProfile({ id }: { id?: string }) {
         contentContainerStyle={{ paddingBottom: bottom + CTA_BAR + space.xxl }}>
         <View style={[styles.hero, { height: HERO_HEIGHT + top }]}>
           <Animated.View style={[styles.stage, stageStyle]} />
-          <Animated.View
-            style={[
-              styles.heroInner,
-              { paddingTop: top + BAR_HEIGHT + space.md, paddingBottom: radius.xl + space.md },
-              heroTitleStyle,
-              heroMountStyle,
-            ]}>
-            <Animated.View style={avatarFlight}>
-              <View ref={avatarRef} onLayout={() => onHeroPieceLayout('avatar')}>
-                <Avatar tutor={tutor} size={HERO_AVATAR} />
-              </View>
+          {heroTutor ? (
+            <Animated.View
+              style={[
+                styles.heroInner,
+                { paddingTop: top + BAR_HEIGHT + space.md, paddingBottom: radius.xl + space.md },
+                heroTitleStyle,
+              ]}>
+              <Animated.View style={avatarFlight}>
+                <View ref={avatarRef} onLayout={() => onHeroPieceLayout('avatar')}>
+                  <Avatar tutor={heroTutor} size={HERO_AVATAR} />
+                </View>
+              </Animated.View>
+              <Animated.Text
+                ref={nameRef}
+                role="heading"
+                style={[styles.heroName, nameFlight]}
+                onLayout={() => onHeroPieceLayout('name')}>
+                {displayName}
+              </Animated.Text>
+              <Animated.View style={heroExtraFade}>
+                <HeroSubjects subjects={heroTutor.subjects} />
+                {heroPriceLabel ? (
+                  <View style={styles.heroPriceCol}>
+                    <Text style={styles.heroPriceCaption}>החל מ-</Text>
+                    <Text style={styles.heroPrice}>{heroPriceLabel}</Text>
+                  </View>
+                ) : null}
+              </Animated.View>
             </Animated.View>
-            <Animated.Text
-              ref={nameRef}
-              role="heading"
-              style={[styles.heroName, nameFlight]}
-              onLayout={() => onHeroPieceLayout('name')}>
-              {tutor.display_name}
-            </Animated.Text>
-            <HeroSubjects subjects={tutor.subjects} />
-          </Animated.View>
+          ) : (
+            <HeroSkeleton shimmer={shimmer} topInset={top} />
+          )}
         </View>
 
         <Animated.View style={[styles.body, bodyFade]}>
-          {tutor.bio ? (
-            <View style={styles.about}>
-              <Text style={styles.sectionHeading}>אודות</Text>
-              <Text style={styles.bioText}>{tutor.bio}</Text>
-            </View>
+          {loading ? <ProfileBodySkeleton shimmer={shimmer} /> : null}
+          {data ? (
+            <Animated.View style={[styles.loadedBody, loadedFade]} pointerEvents={loading ? 'none' : 'auto'}>
+              {data.tutor.bio ? (
+                <View style={styles.about}>
+                  <Text style={styles.sectionHeading}>אודות</Text>
+                  <Text style={styles.bioText}>{data.tutor.bio}</Text>
+                </View>
+              ) : null}
+              <ProfileDetails tutor={data.tutor} />
+              <CopyLink tutorId={data.tutor.id} />
+              {data.tutor.status !== 'approved' ? (
+                <Text style={ui.muted}>הפרופיל ממתין לאישור מנהל ואינו מוצג לציבור.</Text>
+              ) : null}
+              <ReviewList reviews={data.reviews} />
+            </Animated.View>
           ) : null}
-          <ProfileDetails tutor={tutor} />
-          <CopyLink tutorId={tutor.id} />
-          {tutor.status !== 'approved' ? (
-            <Text style={ui.muted}>הפרופיל ממתין לאישור מנהל ואינו מוצג לציבור.</Text>
-          ) : null}
-          <ReviewList reviews={reviews} />
         </Animated.View>
       </Animated.ScrollView>
 
@@ -377,13 +499,14 @@ function TutorProfile({ id }: { id?: string }) {
             <Text style={styles.backGlyph}>›</Text>
           </PressableScale>
           <Animated.Text style={[styles.compactName, compactNameStyle]} numberOfLines={1}>
-            {tutor.display_name}
+            {displayName}
           </Animated.Text>
           <NavMenu />
         </View>
       </View>
 
-      {canBook && priceLabel ? (
+      {loading ? <CtaSkeleton shimmer={shimmer} bottomInset={bottom} /> : null}
+      {!loading && canBook && priceLabel ? (
         <View style={[styles.cta, { paddingBottom: bottom + space.md }]}>
           <Glass tone="light" style={StyleSheet.absoluteFill} />
           <PressableScale accessibilityRole="button" onPress={() => setBookingOpen(true)} style={styles.ctaButton}>
@@ -399,40 +522,42 @@ function TutorProfile({ id }: { id?: string }) {
         </View>
       ) : null}
 
-      <BottomSheet open={bookingOpen} onClose={() => setBookingOpen(false)} title="בחירת מועד">
-        {!lessonType ? (
-          <EmptyState title="המורה עדיין לא הגדיר/ה סוגי שיעורים." />
-        ) : (
-          <>
-            <View style={ui.row}>
-              {calendar.lessonTypes.map((t) => (
-                <Chip
-                  key={t.id}
-                  label={`${t.name} · ${t.minutes} דק׳ · ₪${t.price_ils}`}
-                  selected={t.id === lessonType.id}
-                  onPress={() => setTypeId(t.id)}
-                />
-              ))}
-            </View>
-            <BookingHint />
-            <SlotPicker
-              tutorId={tutor.id}
-              settings={tutor}
-              lessonType={lessonType}
-              rules={calendar.rules}
-              timeOff={calendar.timeOff}
-              onSelect={(start) => {
-                setBookingOpen(false);
-                router.push({ pathname: '/book', params: { type: lessonType.id, start } });
-              }}
-            />
-            <Text style={ui.muted}>
-              {tutor.auto_confirm ? 'השיעור נקבע מיד עם ההזמנה.' : 'המורה מאשר/ת כל הזמנה.'} ביטול עד{' '}
-              {tutor.cancel_window_hours} שעות לפני השיעור. פרטי התשלום ויצירת הקשר יוצגו לאחר אישור השיעור.
-            </Text>
-          </>
-        )}
-      </BottomSheet>
+      {data ? (
+        <BottomSheet open={bookingOpen} onClose={() => setBookingOpen(false)} title="בחירת מועד">
+          {!lessonType ? (
+            <EmptyState title="המורה עדיין לא הגדיר/ה סוגי שיעורים." />
+          ) : (
+            <>
+              <View style={ui.row}>
+                {data.calendar.lessonTypes.map((t) => (
+                  <Chip
+                    key={t.id}
+                    label={`${t.name} · ${t.minutes} דק׳ · ₪${t.price_ils}`}
+                    selected={t.id === lessonType.id}
+                    onPress={() => setTypeId(t.id)}
+                  />
+                ))}
+              </View>
+              <BookingHint />
+              <SlotPicker
+                tutorId={data.tutor.id}
+                settings={data.tutor}
+                lessonType={lessonType}
+                rules={data.calendar.rules}
+                timeOff={data.calendar.timeOff}
+                onSelect={(start) => {
+                  setBookingOpen(false);
+                  router.push({ pathname: '/book', params: { type: lessonType.id, start } });
+                }}
+              />
+              <Text style={ui.muted}>
+                {data.tutor.auto_confirm ? 'השיעור נקבע מיד עם ההזמנה.' : 'המורה מאשר/ת כל הזמנה.'} ביטול עד{' '}
+                {data.tutor.cancel_window_hours} שעות לפני השיעור. פרטי התשלום ויצירת הקשר יוצגו לאחר אישור השיעור.
+              </Text>
+            </>
+          )}
+        </BottomSheet>
+      ) : null}
     </View>
   );
 }
@@ -475,7 +600,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg,
   },
   detailLabel: { ...type.caption, color: colors.muted, flexShrink: 0 },
-  detailValue: { ...type.small, color: colors.text, flex: 1, textAlign: 'left' },
+  detailValue: { ...type.small, color: colors.text, flex: 1, textAlign: 'right' },
+  loadedBody: { gap: space.xl },
+  heroPriceCol: { alignItems: 'center', marginTop: space.xs, gap: 2 },
+  heroPriceCaption: { ...type.caption, color: colors.onBrandMuted },
+  heroPrice: { ...type.price, color: colors.onPrimary },
+  heroSkeletonAvatar: { width: HERO_AVATAR, height: HERO_AVATAR, borderRadius: HERO_AVATAR / 2 },
+  heroSkeletonName: { width: '50%', height: 28, borderRadius: radius.sm },
+  heroSkeletonChip: { width: 72, height: 24, borderRadius: radius.pill },
+  heroSkeletonPrice: { width: 88, height: 32, borderRadius: radius.md, marginTop: space.xs },
+  skeletonSectionTitle: { width: 72, height: 14 },
+  skeletonBioLine: { width: '100%', height: 14 },
+  skeletonBioLineShort: { width: '72%', height: 14 },
+  skeletonDetailLabel: { width: 56, height: 12 },
+  skeletonDetailValue: { flex: 1, height: 14, maxWidth: '70%' },
+  skeletonReview: { width: '100%', height: 72, borderRadius: radius.lg },
+  ctaSkeletonButton: { backgroundColor: colors.background },
+  ctaSkeletonCopy: { flex: 1, gap: space.xs },
+  skeletonCtaTitle: { width: 120, height: 18 },
+  skeletonCtaSub: { width: 160, height: 12 },
+  skeletonCtaPrice: { width: 56, height: 36, borderRadius: radius.md },
   copy: { gap: space.xs, alignItems: 'flex-start' },
   copyButton: { paddingVertical: space.xs },
   copyLabel: { ...type.small, color: colors.primary, fontWeight: fonts.medium },
