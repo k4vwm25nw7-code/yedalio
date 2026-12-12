@@ -1,5 +1,5 @@
-import { Link, router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { Link, router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BookingCard } from '@/components/BookingCard';
@@ -21,6 +21,7 @@ import {
   type Tutor,
 } from '@/lib/domain';
 import { formatDayLabel } from '@/lib/format';
+import { useNow } from '@/lib/useNow';
 
 const STATUS_COPY = {
   pending: 'הפרופיל ממתין לאישור מנהל.',
@@ -28,7 +29,7 @@ const STATUS_COPY = {
   rejected: 'הפרופיל לא אושר.',
 } as const;
 
-type Data = { now: Date; tutor: Tutor | null; bookings: Booking[]; calendar: Calendar };
+type Data = { tutor: Tutor | null; bookings: Booking[]; calendar: Calendar };
 
 async function fetchData(tutorId: string): Promise<Data> {
   const [tutor, bookings, calendar] = await Promise.all([
@@ -36,7 +37,7 @@ async function fetchData(tutorId: string): Promise<Data> {
     listBookings({ tutorId }),
     getCalendar(tutorId),
   ]);
-  return { now: new Date(), tutor, bookings, calendar };
+  return { tutor, bookings, calendar };
 }
 
 export default function Dashboard() {
@@ -55,23 +56,29 @@ function TutorDashboard({ userId }: { userId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [movingId, setMovingId] = useState<string | null>(null);
+  const clock = useNow();
 
-  useEffect(() => {
-    let active = true;
-    fetchData(userId).then(
-      (loaded) => active && setData(loaded),
-      () => active && setError('לא הצלחנו לטעון את היומן'),
-    );
-    return () => {
-      active = false;
-    };
-  }, [userId]);
+  // Refetch on every focus, e.g. after rescheduling on /book; an open slot
+  // picker closes because its booking may have moved.
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      setMovingId(null);
+      fetchData(userId).then(
+        (loaded) => active && setData(loaded),
+        () => active && setError('לא הצלחנו לטעון את היומן'),
+      );
+      return () => {
+        active = false;
+      };
+    }, [userId]),
+  );
 
-  if (!data) {
+  if (!data || !clock) {
     return error ? <Text style={[ui.error, styles.pad]}>{error}</Text> : <ActivityIndicator style={styles.pad} />;
   }
   const { tutor, bookings, calendar } = data;
-  const today = jerusalemDay(data.now);
+  const today = jerusalemDay(clock);
   const selectedDay = chosenDay ?? today;
   if (!tutor) {
     return (
@@ -85,7 +92,7 @@ function TutorDashboard({ userId }: { userId: string }) {
   }
 
   const weekStart = addDays(selectedDay, -weekdayOf(selectedDay));
-  const now = data.now.getTime();
+  const now = clock.getTime();
   const pending = bookings.filter((b) => b.status === 'pending' && Date.parse(b.starts_at) > now);
   const dayBookings = bookings.filter((b) => jerusalemDay(new Date(b.starts_at)) === selectedDay);
 

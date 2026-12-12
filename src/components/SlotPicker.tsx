@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { getBusy } from '@/lib/api';
@@ -16,6 +17,7 @@ import {
   type TutorSettings,
 } from '@/lib/domain';
 import { formatDayLabel, formatShortDay, formatTime } from '@/lib/format';
+import { useNow } from '@/lib/useNow';
 
 import { colors, ui } from './theme';
 
@@ -31,39 +33,45 @@ type Props = {
   onSelect: (startsAt: string) => void;
 };
 
-type Loaded = { now: Date; busy: BusyRange[] };
-
 // Date strip for the booking horizon plus the free slots of the chosen day.
-// Busy ranges are fetched once; slots for every day are computed locally with
-// the same rules as the server (free_slots_at).
+// Busy ranges are refetched whenever the screen gains focus; slots for every
+// day are computed locally with the same rules as the server (free_slots_at),
+// against a clock that keeps ticking while the screen is open.
 export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excludeStart, onSelect }: Props) {
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [loadedBusy, setLoadedBusy] = useState<BusyRange[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [chosenDay, setChosenDay] = useState<string | null>(null);
+  const now = useNow();
 
-  // "now" is only known on the client, so it is set in the effect, never during render.
-  useEffect(() => {
-    let active = true;
-    const now = new Date();
-    const end = zonedToUtc(addDays(jerusalemDay(now), settings.horizon_days), 0);
-    getBusy(tutorId, now, end).then(
-      (busy) => active && setLoaded({ now, busy }),
-      () => active && setFailed(true),
-    );
-    return () => {
-      active = false;
-    };
-  }, [tutorId, settings.horizon_days]);
+  // "now" is only known on the client, so it is read in the effect, never during render.
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      const from = new Date();
+      const end = zonedToUtc(addDays(jerusalemDay(from), settings.horizon_days), 0);
+      getBusy(tutorId, from, end).then(
+        (busy) => {
+          if (!active) return;
+          setLoadedBusy(busy);
+          setFailed(false);
+        },
+        () => active && setFailed(true),
+      );
+      return () => {
+        active = false;
+      };
+    }, [tutorId, settings.horizon_days]),
+  );
 
   const days = useMemo(() => {
-    if (!loaded) return [];
-    const busy = loaded.busy.filter((b) => excludeStart === undefined || Date.parse(b.start) !== Date.parse(excludeStart));
-    const today = jerusalemDay(loaded.now);
+    if (!loadedBusy || !now) return [];
+    const busy = loadedBusy.filter((b) => excludeStart === undefined || Date.parse(b.start) !== Date.parse(excludeStart));
+    const today = jerusalemDay(now);
     return Array.from({ length: settings.horizon_days }, (_, i) => {
       const day = addDays(today, i);
       const slots = computeSlots({
         day,
-        now: loaded.now,
+        now,
         lessonMinutes: lessonType.minutes,
         rules,
         timeOff,
@@ -72,10 +80,10 @@ export function SlotPicker({ tutorId, settings, lessonType, rules, timeOff, excl
       }).filter((slot) => excludeStart === undefined || slot.getTime() !== Date.parse(excludeStart));
       return { day, slots };
     });
-  }, [loaded, excludeStart, lessonType.minutes, rules, timeOff, settings]);
+  }, [loadedBusy, now, excludeStart, lessonType.minutes, rules, timeOff, settings]);
 
   if (failed) return <Text style={ui.error}>לא הצלחנו לטעון את המועדים הפנויים</Text>;
-  if (!loaded) return <ActivityIndicator />;
+  if (!loadedBusy || !now) return <ActivityIndicator />;
 
   const firstOpen = days.find((d) => d.slots.length > 0)?.day ?? null;
   if (!firstOpen) return <Text style={ui.muted}>אין כרגע מועדים פנויים.</Text>;
