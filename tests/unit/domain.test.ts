@@ -24,6 +24,7 @@ import {
   MUSIC_SUBJECTS,
   parseDay,
   parseTimeOfDay,
+  POPULAR_SUBJECTS,
   REGIONS,
   SUBJECTS,
   subjectLevelError,
@@ -76,6 +77,11 @@ describe('domain vocabulary', () => {
     assert.deepEqual(subjectsOf('music'), MUSIC_SUBJECTS);
     assert.deepEqual(levelsOf('academic'), LEVELS);
     assert.deepEqual(levelsOf('music'), MUSIC_LEVELS);
+  });
+  it('keeps the popular subjects short and inside the vocabulary', () => {
+    assert.ok(POPULAR_SUBJECTS.length <= 8);
+    const all: readonly string[] = [...SUBJECTS, ...MUSIC_SUBJECTS];
+    for (const s of POPULAR_SUBJECTS) assert.ok(all.includes(s), s);
   });
   it('reports the domains a tutor actually teaches', () => {
     assert.deepEqual(tutorDomains([]), []);

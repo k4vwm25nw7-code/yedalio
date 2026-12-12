@@ -9,6 +9,7 @@ import {
   levelsOf,
   MUSIC_LEVELS,
   MUSIC_SUBJECTS,
+  POPULAR_SUBJECTS,
   REGIONS,
   SUBJECTS,
   subjectsOf,
@@ -32,10 +33,9 @@ export type BrowseQuery = TutorFilters & { day?: string };
 export const DAYS_AHEAD = 7;
 export const PRICE_CAPS = [100, 150, 200] as const;
 
-const DOMAIN_OPTIONS = [
-  { value: 'all', label: 'הכל' },
-  { value: 'academic', label: DOMAINS.academic },
-  { value: 'music', label: DOMAINS.music },
+const DOMAIN_TILES = [
+  { value: 'academic', glyph: '📚', hint: 'מקצועות, בגרויות ופסיכומטרי' },
+  { value: 'music', glyph: '🎵', hint: 'כלי נגינה, שירה ותאוריה' },
 ] as const;
 const MODE_OPTIONS = [
   { value: 'all', label: 'הכל' },
@@ -141,6 +141,72 @@ function ChipWrap({
       {options.map((o) => (
         <Chip key={o} label={o} selected={value === o} onPress={() => onChange(value === o ? undefined : o)} />
       ))}
+    </View>
+  );
+}
+
+// Two big tiles for the domains, then a quieter "הכל" row.
+function DomainChoice({ value, onChange }: { value: Domain | undefined; onChange: (v: Domain | undefined) => void }) {
+  const allSelected = value === undefined;
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel="תחום" style={styles.groups}>
+      <View style={styles.domainRow}>
+        {DOMAIN_TILES.map((t) => {
+          const selected = value === t.value;
+          return (
+            <PressableScale
+              key={t.value}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected }}
+              accessibilityLabel={DOMAINS[t.value]}
+              onPress={() => onChange(t.value)}
+              style={[styles.domainTile, selected && styles.domainTileSelected]}>
+              <Text style={styles.domainGlyph}>{t.glyph}</Text>
+              <Text style={[styles.domainLabel, selected && styles.domainLabelSelected]}>{DOMAINS[t.value]}</Text>
+              <Text style={styles.domainHint}>{t.hint}</Text>
+            </PressableScale>
+          );
+        })}
+      </View>
+      <PressableScale
+        accessibilityRole="radio"
+        accessibilityState={{ checked: allSelected }}
+        onPress={() => onChange(undefined)}
+        style={[styles.domainAll, allSelected && styles.domainTileSelected]}>
+        <Text style={[styles.domainAllLabel, allSelected && styles.domainLabelSelected]}>הכל</Text>
+      </PressableScale>
+    </View>
+  );
+}
+
+// With a domain, its own subjects. Without one, a few popular ones and a link
+// that reveals both full vocabularies.
+function SubjectPicker({
+  domain,
+  value,
+  onChange,
+}: {
+  domain: Domain | undefined;
+  value: string | undefined;
+  onChange: (v: string | undefined) => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  if (domain) return <ChipWrap options={subjectsOf(domain)} value={value} onChange={onChange} />;
+  if (showAll) {
+    return <DomainGrouped domain={undefined} academic={SUBJECTS} music={MUSIC_SUBJECTS} value={value} onChange={onChange} />;
+  }
+  const popular: readonly string[] = POPULAR_SUBJECTS;
+  // A chosen subject outside the popular few stays visible.
+  const options = value && !popular.includes(value) ? [value, ...popular.slice(0, -1)] : popular;
+  return (
+    <View style={styles.groups}>
+      <ChipWrap options={options} value={value} onChange={onChange} />
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setShowAll(true)}
+        style={({ pressed }) => [styles.more, pressed && styles.sectionHeaderPressed]}>
+        <Text style={styles.moreLabel}>הצגת הכל ({SUBJECTS.length + MUSIC_SUBJECTS.length})</Text>
+      </Pressable>
     </View>
   );
 }
@@ -257,7 +323,14 @@ function resultsLabel(count: number | null, failed: boolean): string {
 
 // Stepped filters: one section open at a time, the others show their value.
 export function FilterSheet({ open, onClose, query, onChange, today, count, failed }: Props) {
-  const [section, setSection] = useState<SectionId | null>('subject');
+  // Each opening starts at the first useful step: the domain until one is chosen.
+  const firstSection = (): SectionId => (query.domain ? 'subject' : 'domain');
+  const [section, setSection] = useState<SectionId | null>(firstSection);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setSection(firstSection());
+  }
   const toggle = (id: SectionId) => () => setSection((s) => (s === id ? null : id));
   const set = <K extends keyof BrowseQuery>(key: K) => (v: BrowseQuery[K]) => onChange({ ...query, [key]: v });
   const { domain } = query;
@@ -285,11 +358,12 @@ export function FilterSheet({ open, onClose, query, onChange, today, count, fail
           active={!!domain}
           open={section === 'domain'}
           onToggle={toggle('domain')}>
-          <Segmented
-            label="תחום"
-            options={DOMAIN_OPTIONS}
-            value={domain ?? 'all'}
-            onChange={(v) => onChange(withDomain(query, v === 'all' ? undefined : v))}
+          <DomainChoice
+            value={domain}
+            onChange={(v) => {
+              onChange(withDomain(query, v));
+              setSection('subject');
+            }}
           />
         </Section>
         <Section
@@ -298,13 +372,7 @@ export function FilterSheet({ open, onClose, query, onChange, today, count, fail
           active={!!query.subject}
           open={section === 'subject'}
           onToggle={toggle('subject')}>
-          <DomainGrouped
-            domain={domain}
-            academic={SUBJECTS}
-            music={MUSIC_SUBJECTS}
-            value={query.subject}
-            onChange={set('subject')}
-          />
+          <SubjectPicker domain={domain} value={query.subject} onChange={set('subject')} />
         </Section>
         <Section
           title={domain === 'music' ? 'רמה' : domain === 'academic' ? 'שלב' : 'שלב או רמה'}
@@ -391,6 +459,35 @@ const styles = StyleSheet.create({
   sectionBody: { gap: space.md },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   groups: { gap: space.sm },
+  more: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', borderRadius: radius.sm },
+  moreLabel: { ...type.small, fontWeight: fonts.medium, color: colors.primary, textDecorationLine: 'underline' },
+  domainRow: { flexDirection: 'row', gap: space.sm },
+  domainTile: {
+    flex: 1,
+    minHeight: 112,
+    padding: space.md,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.background,
+    alignItems: 'flex-start',
+    justifyContent: 'flex-end',
+    gap: 2,
+  },
+  domainTileSelected: { borderColor: colors.primary, backgroundColor: colors.primaryTint },
+  domainGlyph: { fontSize: 26, lineHeight: 34, marginBottom: space.xs },
+  domainLabel: { ...type.body, fontWeight: fonts.bold, color: colors.text },
+  domainLabelSelected: { color: colors.primary },
+  domainHint: { ...type.caption, color: colors.muted, alignSelf: 'stretch' },
+  domainAll: {
+    minHeight: 44,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  domainAllLabel: { ...type.small, fontWeight: fonts.medium, color: colors.text },
   groupLabel: { ...type.caption, fontWeight: fonts.medium, color: colors.muted },
   regionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   region: {

@@ -48,6 +48,18 @@ export const MUSIC_SUBJECTS = [
   'תאוריה מוזיקלית',
 ] as const;
 
+// Shown first when no domain is chosen; the rest wait behind "הצגת הכל".
+export const POPULAR_SUBJECTS = [
+  'מתמטיקה',
+  'אנגלית',
+  'לשון',
+  'פיזיקה',
+  'מדעי המחשב',
+  'גיטרה',
+  'פסנתר',
+  'שירה',
+] as const satisfies readonly ((typeof SUBJECTS)[number] | (typeof MUSIC_SUBJECTS)[number])[];
+
 export const DOMAINS = {
   academic: 'לימודים',
   music: 'מוזיקה',
