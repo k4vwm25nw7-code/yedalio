@@ -1,10 +1,12 @@
 import { Link, type Href } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/lib/auth';
 
-import { colors } from './theme';
+import { colors, fonts, gradient, space, type } from './theme';
+
+const logo = require('@/assets/images/logo.png');
 
 function NavLink({ href, label }: { href: Href; label: string }) {
   return (
@@ -18,9 +20,12 @@ export function AppHeader() {
   const { session, role, signOut } = useAuth();
   const { top } = useSafeAreaInsets();
   return (
-    <View style={[styles.header, { paddingTop: top + 8 }]}>
-      <Link href="/" style={styles.brand}>
-        ידעליו
+    <View style={[styles.header, { paddingTop: top + space.md }]}>
+      <Link href="/" asChild>
+        <Pressable accessibilityLabel="מפגש" style={brandStyle}>
+          <Image source={logo} style={styles.logo} />
+          <Text style={styles.wordmark}>מפגש</Text>
+        </Pressable>
       </Link>
       <View style={styles.nav}>
         <NavLink href="/" label="מורים" />
@@ -49,14 +54,18 @@ export function AppHeader() {
 
 const styles = StyleSheet.create({
   header: {
-    paddingHorizontal: 16,
-    paddingBottom: 8,
-    gap: 6,
-    backgroundColor: colors.background,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    paddingHorizontal: space.lg,
+    paddingBottom: space.md,
+    gap: space.sm,
+    backgroundColor: colors.brandDeep,
+    backgroundImage: gradient,
   },
-  brand: { fontSize: 22, fontWeight: '800', color: colors.primary },
-  nav: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 4 },
-  link: { fontSize: 15, color: colors.primary, paddingVertical: 4 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: space.sm, alignSelf: 'flex-start' },
+  logo: { width: 32, height: 32 },
+  wordmark: { ...type.title, fontSize: 24, lineHeight: 32, color: colors.onPrimary },
+  nav: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg, rowGap: space.xs },
+  link: { ...type.body, fontSize: 15, fontWeight: fonts.medium, color: colors.onPrimary, paddingVertical: space.xs },
 });
+
+// Link asChild merges styles by object spread, so the child needs a flat style.
+const brandStyle = StyleSheet.flatten(styles.brand);

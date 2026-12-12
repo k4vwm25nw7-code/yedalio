@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { Review } from '@/lib/api';
 import { averageRating, TIME_ZONE } from '@/lib/domain';
 
-import { colors, ui } from './theme';
+import { colors, fonts, type, ui } from './theme';
 
 const stars = (rating: number) => '★'.repeat(rating) + '☆'.repeat(5 - rating);
 
@@ -35,6 +35,6 @@ export function ReviewList({ reviews }: { reviews: Review[] }) {
 
 const styles = StyleSheet.create({
   wrap: { gap: 8 },
-  average: { fontSize: 16, fontWeight: '600', color: colors.text },
-  stars: { fontSize: 16, color: colors.warning, letterSpacing: 2 },
+  average: { ...type.body, fontWeight: fonts.bold, color: colors.text },
+  stars: { ...type.body, color: colors.warning, letterSpacing: 2 },
 });

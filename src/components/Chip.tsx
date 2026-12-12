@@ -1,6 +1,6 @@
 import { Pressable, StyleSheet, Text } from 'react-native';
 
-import { colors } from './theme';
+import { colors, fonts, radius, space, type } from './theme';
 
 type Props = { label: string; selected: boolean; onPress: () => void };
 
@@ -19,14 +19,14 @@ export function Chip({ label, selected, onPress }: Props) {
 const styles = StyleSheet.create({
   chip: {
     minHeight: 36,
-    paddingHorizontal: 12,
-    borderRadius: 18,
+    paddingHorizontal: space.md,
+    borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.background,
     justifyContent: 'center',
   },
   selected: { backgroundColor: colors.primary, borderColor: colors.primary },
-  label: { fontSize: 14, color: colors.text },
-  selectedLabel: { color: '#fff' },
+  label: { ...type.small, color: colors.text },
+  selectedLabel: { color: colors.onPrimary, fontWeight: fonts.medium },
 });

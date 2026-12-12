@@ -5,7 +5,7 @@ import { ACTIVE_STATUSES, addDays, gridHours, jerusalemParts } from '@/lib/domai
 import { formatShortDay, formatTime } from '@/lib/format';
 
 import { STATUS_COLOR } from './BookingCard';
-import { colors } from './theme';
+import { colors, fonts, radius, type } from './theme';
 
 const SHORT_WEEKDAYS = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
 const HOUR_HEIGHT = 30;
@@ -93,15 +93,15 @@ export function WeekCalendar({ weekStart, today, bookings, onSelectDay }: Props)
 }
 
 const styles = StyleSheet.create({
-  wrap: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, overflow: 'hidden' },
+  wrap: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, overflow: 'hidden' },
   row: { flexDirection: 'row' },
   header: { flex: 1, alignItems: 'center', paddingVertical: 6, backgroundColor: colors.surface },
-  today: { backgroundColor: '#DDEBFF' },
-  headerName: { fontSize: 12, color: colors.muted },
-  headerDate: { fontSize: 13, fontWeight: '600', color: colors.text },
-  hour: { height: HOUR_HEIGHT, fontSize: 11, color: colors.muted, textAlign: 'center' },
+  today: { backgroundColor: colors.primaryTint },
+  headerName: { ...type.caption, color: colors.muted },
+  headerDate: { ...type.caption, fontSize: 13, fontWeight: fonts.bold, color: colors.text },
+  hour: { ...type.caption, height: HOUR_HEIGHT, fontSize: 11, color: colors.muted, textAlign: 'center' },
   column: { flex: 1, borderStartWidth: 1, borderColor: colors.border },
   cell: { height: HOUR_HEIGHT, borderTopWidth: 1, borderColor: colors.surface },
   block: { position: 'absolute', left: 1, right: 1, borderRadius: 4, padding: 2 },
-  blockText: { fontSize: 10, color: '#fff', fontWeight: '600' },
+  blockText: { ...type.caption, fontSize: 10, lineHeight: 12, color: colors.onPrimary, fontWeight: fonts.bold },
 });

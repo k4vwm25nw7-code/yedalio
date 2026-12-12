@@ -1,13 +1,23 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
 
-import { colors } from './theme';
+import { colors, fonts, radius, space, type } from './theme';
+
+type Variant = 'primary' | 'secondary' | 'danger' | 'ghost';
 
 type Props = {
   title: string;
   onPress: () => void;
-  variant?: 'primary' | 'secondary' | 'danger';
+  variant?: Variant;
   disabled?: boolean;
   busy?: boolean;
+};
+
+// Label (and spinner) colour per variant.
+const LABEL: Record<Variant, string> = {
+  primary: colors.onPrimary,
+  secondary: colors.primary,
+  danger: colors.onPrimary,
+  ghost: colors.primary,
 };
 
 export function Button({ title, onPress, variant = 'primary', disabled, busy }: Props) {
@@ -15,17 +25,20 @@ export function Button({ title, onPress, variant = 'primary', disabled, busy }: 
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityState={{ disabled: !!inactive, busy: !!busy }}
       onPress={onPress}
       disabled={inactive}
       style={({ pressed }) => [
         styles.base,
         styles[variant],
-        (pressed || inactive) && styles.dimmed,
+        pressed && !inactive && styles.pressed,
+        busy && styles.busy,
+        disabled && styles.disabled,
       ]}>
       {busy ? (
-        <ActivityIndicator color={variant === 'secondary' ? colors.primary : '#fff'} />
+        <ActivityIndicator color={LABEL[variant]} />
       ) : (
-        <Text style={[styles.label, variant === 'secondary' && styles.secondaryLabel]}>{title}</Text>
+        <Text style={[styles.label, { color: LABEL[variant] }]}>{title}</Text>
       )}
     </Pressable>
   );
@@ -34,15 +47,17 @@ export function Button({ title, onPress, variant = 'primary', disabled, busy }: 
 const styles = StyleSheet.create({
   base: {
     minHeight: 44,
-    paddingHorizontal: 16,
-    borderRadius: 10,
+    paddingHorizontal: 18,
+    borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
   primary: { backgroundColor: colors.primary },
   secondary: { backgroundColor: colors.background, borderWidth: 1, borderColor: colors.primary },
   danger: { backgroundColor: colors.danger },
-  dimmed: { opacity: 0.6 },
-  label: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  secondaryLabel: { color: colors.primary },
+  ghost: { backgroundColor: 'transparent', paddingHorizontal: space.md },
+  pressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },
+  busy: { opacity: 0.8 },
+  disabled: { opacity: 0.45 },
+  label: { ...type.body, fontWeight: fonts.bold },
 });
