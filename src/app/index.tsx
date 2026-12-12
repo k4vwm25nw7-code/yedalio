@@ -185,7 +185,8 @@ export default function Browse() {
     };
   }, [query, attempt]);
 
-  const set = <K extends keyof BrowseQuery>(key: K, v: BrowseQuery[K]) => setQuery((q) => ({ ...q, [key]: v }));
+  const set = <K extends keyof BrowseQuery>(key: K, v: BrowseQuery[K]) =>
+    setQuery((q) => (Object.is(q[key], v) ? q : { ...q, [key]: v }));
   const activeCount = activeFilterCount(query);
   const clearAll = () => setQuery({});
   const retry = () => {
@@ -281,7 +282,10 @@ export default function Browse() {
                 size="compact"
                 options={DOMAIN_SEGMENTS}
                 value={query.domain ?? 'all'}
-                onChange={(v) => setQuery((q) => withDomain(q, v === 'all' ? undefined : v))}
+                onChange={(v) => {
+                  const next = v === 'all' ? undefined : v;
+                  setQuery((q) => (q.domain === next ? q : withDomain(q, next)));
+                }}
               />
               <View style={styles.divider} />
               {today ? (

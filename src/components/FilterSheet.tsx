@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
@@ -34,9 +35,11 @@ export const DAYS_AHEAD = 7;
 export const PRICE_CAPS = [100, 150, 200] as const;
 
 const DOMAIN_TILES = [
-  { value: 'academic', glyph: '📚', hint: 'מקצועות, בגרויות ופסיכומטרי' },
-  { value: 'music', glyph: '🎵', hint: 'כלי נגינה, שירה ותאוריה' },
+  { value: 'academic', icon: 'school-outline' as const, hint: 'מקצועות, בגרויות ופסיכומטרי' },
+  { value: 'music', icon: 'musical-notes-outline' as const, hint: 'כלי נגינה, שירה ותאוריה' },
 ] as const;
+
+const DOMAIN_ICON_SIZE = 22;
 const MODE_OPTIONS = [
   { value: 'all', label: 'הכל' },
   { value: 'online', label: 'אונליין' },
@@ -159,9 +162,18 @@ function DomainChoice({ value, onChange }: { value: Domain | undefined; onChange
               accessibilityRole="radio"
               accessibilityState={{ checked: selected }}
               accessibilityLabel={DOMAINS[t.value]}
-              onPress={() => onChange(t.value)}
+              onPress={() => {
+                if (selected) return;
+                onChange(t.value);
+              }}
               style={[styles.domainTile, selected && styles.domainTileSelected]}>
-              <Text style={styles.domainGlyph}>{t.glyph}</Text>
+              <View style={[styles.domainIconCircle, selected && styles.domainIconCircleSelected]}>
+                <Ionicons
+                  name={t.icon}
+                  size={DOMAIN_ICON_SIZE}
+                  color={selected ? colors.primary : colors.muted}
+                />
+              </View>
               <Text style={[styles.domainLabel, selected && styles.domainLabelSelected]}>{DOMAINS[t.value]}</Text>
               <Text style={styles.domainHint}>{t.hint}</Text>
             </PressableScale>
@@ -171,7 +183,10 @@ function DomainChoice({ value, onChange }: { value: Domain | undefined; onChange
       <PressableScale
         accessibilityRole="radio"
         accessibilityState={{ checked: allSelected }}
-        onPress={() => onChange(undefined)}
+        onPress={() => {
+          if (allSelected) return;
+          onChange(undefined);
+        }}
         style={[styles.domainAll, allSelected && styles.domainTileSelected]}>
         <Text style={[styles.domainAllLabel, allSelected && styles.domainLabelSelected]}>הכל</Text>
       </PressableScale>
@@ -248,6 +263,7 @@ function RegionList({ value, onChange }: { value: string | undefined; onChange: 
             accessibilityRole="radio"
             accessibilityState={{ checked: selected }}
             onPress={() => {
+              if (selected) return;
               haptic();
               onChange(r);
             }}
@@ -308,7 +324,7 @@ type Props = {
   open: boolean;
   onClose: () => void;
   query: BrowseQuery;
-  onChange: (next: BrowseQuery) => void;
+  onChange: Dispatch<SetStateAction<BrowseQuery>>;
   today: string | null;
   // Live result count for the current query; null while it is being counted.
   count: number | null;
@@ -332,7 +348,10 @@ export function FilterSheet({ open, onClose, query, onChange, today, count, fail
     if (open) setSection(firstSection());
   }
   const toggle = (id: SectionId) => () => setSection((s) => (s === id ? null : id));
-  const set = <K extends keyof BrowseQuery>(key: K) => (v: BrowseQuery[K]) => onChange({ ...query, [key]: v });
+  const set =
+    <K extends keyof BrowseQuery>(key: K) =>
+    (v: BrowseQuery[K]) =>
+      onChange((prev) => (Object.is(prev[key], v) ? prev : { ...prev, [key]: v }));
   const { domain } = query;
   const counting = count === null && !failed;
   const applied = activeFilterCount(query);
@@ -361,8 +380,11 @@ export function FilterSheet({ open, onClose, query, onChange, today, count, fail
           <DomainChoice
             value={domain}
             onChange={(v) => {
-              onChange(withDomain(query, v));
-              setSection('subject');
+              onChange((prev) => {
+                if (prev.domain === v) return prev;
+                return withDomain(prev, v);
+              });
+              if (domain !== v) setSection('subject');
             }}
           />
         </Section>
@@ -475,7 +497,16 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   domainTileSelected: { borderColor: colors.primary, backgroundColor: colors.primaryTint },
-  domainGlyph: { fontSize: 26, lineHeight: 34, marginBottom: space.xs },
+  domainIconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: space.xs,
+  },
+  domainIconCircleSelected: { backgroundColor: colors.primaryTint },
   domainLabel: { ...type.body, fontWeight: fonts.bold, color: colors.text },
   domainLabelSelected: { color: colors.primary },
   domainHint: { ...type.caption, color: colors.muted, alignSelf: 'stretch' },
