@@ -8,7 +8,7 @@
 // The script only reads demo tutors with the anon key; nothing is written to
 // the live database. Chrome is cleaned up on completion or interruption.
 //
-// Usage: node scripts/screenshots.mjs [--url http://localhost:3000/yedalio/] [--out DIR]
+// Usage: node scripts/screenshots.mjs [--url http://localhost:3000/mifgash/] [--out DIR]
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -23,8 +23,8 @@ import { anonClient, SUPABASE_URL } from './lib/supabase-admin.mjs';
 
 const { values: args } = parseArgs({
   options: {
-    url: { type: 'string', default: 'http://localhost:3000/yedalio/' },
-    out: { type: 'string', default: '/workspace/apps/yedalio-screens' },
+    url: { type: 'string', default: 'http://localhost:3000/mifgash/' },
+    out: { type: 'string', default: '/workspace/apps/mifgash-screens' },
     chrome: { type: 'string', default: '/usr/bin/google-chrome' },
   },
 });
@@ -120,7 +120,7 @@ class Cdp {
 }
 
 function launchChrome() {
-  const profile = mkdtempSync(join(tmpdir(), 'yedalio-chrome-'));
+  const profile = mkdtempSync(join(tmpdir(), 'mifgash-chrome-'));
   const proc = spawn(
     args.chrome,
     [
@@ -244,7 +244,7 @@ async function growToContent(cdp) {
 // fullHeight: capture the whole page instead of one phone screen.
 async function shoot(cdp, name, { path, session, waitFor, before, waitAfter = [], fullHeight = false }) {
   await navigate(cdp, '');
-  await waitForText(cdp, ['ידעליו']);
+  await waitForText(cdp, ['מפגש']);
   // The origin check runs in the same evaluation as the write, so a redirect
   // after load cannot receive the session.
   const injected = await cdp.eval(`(() => {
