@@ -4,7 +4,6 @@ import { Heebo_700Bold } from '@expo-google-fonts/heebo/700Bold';
 import { FontDisplay, useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 
-import { AppHeader } from '@/components/AppHeader';
 import { colors } from '@/components/theme';
 import { AuthProvider } from '@/lib/auth';
 
@@ -23,16 +22,14 @@ export default function RootLayout() {
   ]);
   return (
     <AuthProvider>
+      {/* Every screen draws its own hero with the NavMenu. */}
       <Stack
         screenOptions={{
-          header: () => <AppHeader />,
+          headerShown: false,
           contentStyle: { backgroundColor: colors.background },
           title: 'מפגש',
-        }}>
-        <Stack.Screen name="index" options={{ headerShown: false }} />
-        <Stack.Screen name="tutor" options={{ headerShown: false }} />
-        <Stack.Screen name="my-bookings" options={{ headerShown: false }} />
-      </Stack>
+        }}
+      />
     </AuthProvider>
   );
 }

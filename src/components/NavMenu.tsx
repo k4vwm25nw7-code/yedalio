@@ -1,16 +1,34 @@
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useAuth } from '@/lib/auth';
 
-import { useNavItems } from './AppHeader';
 import { BottomSheet } from './BottomSheet';
 import { PressableScale } from './PressableScale';
 import { colors, fonts, radius, space, type } from './theme';
 
-// Round menu button for screens whose hero replaces the AppHeader; opens the
-// same destinations in a sheet.
+type NavItem = { href: Href; label: string };
+
+// The app's destinations for the current viewer; sign-out is separate.
+function useNavItems(): NavItem[] {
+  const { session, role } = useAuth();
+  if (!session) return [{ href: '/', label: 'מורים' }, { href: '/login', label: 'התחברות' }];
+  return [
+    { href: '/', label: 'מורים' },
+    { href: '/my-bookings', label: 'השיעורים שלי' },
+    ...(role === 'tutor'
+      ? [
+          { href: '/dashboard', label: 'לוח מורה' },
+          { href: '/availability', label: 'זמינות' },
+        ]
+      : []),
+    ...(role === 'admin' ? [{ href: '/admin', label: 'ניהול' }] : []),
+    { href: '/become-tutor', label: role === 'tutor' ? 'הפרופיל שלי' : 'הצטרפות כמורה' },
+  ] satisfies NavItem[];
+}
+
+// Round menu button in every screen's hero; opens the app's destinations in a sheet.
 export function NavMenu() {
   const [open, setOpen] = useState(false);
   const items = useNavItems();

@@ -1,23 +1,21 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Animated from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Linking, StyleSheet, Text, View } from 'react-native';
 
 import { BookingCard, BookingCardSkeleton } from '@/components/BookingCard';
 import { Button } from '@/components/Button';
 import { Chip } from '@/components/Chip';
+import { Enter } from '@/components/Enter';
 import { ContactBlock } from '@/components/ContactBlock';
 import { Field } from '@/components/Field';
-import { NavMenu } from '@/components/NavMenu';
 import { PressableScale } from '@/components/PressableScale';
+import { ScreenShell } from '@/components/ScreenShell';
 import { Segmented } from '@/components/Segmented';
 import { SignInPrompt } from '@/components/SignInPrompt';
 import { Skeleton, useShimmer } from '@/components/Skeleton';
 import { SlotPicker } from '@/components/SlotPicker';
 import { EmptyState, ErrorState } from '@/components/States';
-import { colors, fonts, heroGradient, radius, space, type, ui } from '@/components/theme';
-import { useEnter } from '@/components/useEnter';
+import { colors, fonts, radius, space, type, ui } from '@/components/theme';
 import {
   addReview,
   getCalendar,
@@ -143,38 +141,11 @@ function ReviewForm({ tutorId, userId, onReviewed }: { tutorId: string; userId: 
 type Moving = { booking: Booking; tutor: Tutor; calendar: Calendar };
 type Tab = 'upcoming' | 'past';
 
-// Cards rise in one after another (the first eight).
-function EnterItem({ index, children }: { index: number; children: ReactNode }) {
-  const entering = useEnter(index);
-  return <Animated.View style={entering}>{children}</Animated.View>;
-}
-
-// Headerless like browse and the profile: a compact gradient hero with back
-// (to browse), the menu, the title and an optional summary, then the body.
 function Screen({ summary, children }: { summary?: ReactNode; children?: ReactNode }) {
-  const { top } = useSafeAreaInsets();
   return (
-    <ScrollView style={styles.page} showsVerticalScrollIndicator={false}>
-      <View style={[styles.hero, { paddingTop: top }]}>
-        <View style={styles.heroColumn}>
-          <View style={styles.barRow}>
-            <PressableScale
-              accessibilityRole="button"
-              accessibilityLabel="חזרה לחיפוש מורים"
-              onPress={() => router.dismissTo('/')}
-              style={styles.back}>
-              <Text style={styles.backGlyph}>›</Text>
-            </PressableScale>
-            <NavMenu />
-          </View>
-          <Text role="heading" style={styles.headline}>
-            השיעורים שלי
-          </Text>
-          {summary}
-        </View>
-      </View>
-      <View style={styles.body}>{children}</View>
-    </ScrollView>
+    <ScreenShell title="השיעורים שלי" summary={summary}>
+      {children}
+    </ScreenShell>
   );
 }
 
@@ -454,9 +425,9 @@ function StudentBookings({ userId }: { userId: string }) {
       ) : null}
       <View style={styles.list}>
         {list.map((b, i) => (
-          <EnterItem key={`${tab}-${b.id}`} index={i}>
+          <Enter key={`${tab}-${b.id}`} index={i}>
             {tab === 'upcoming' ? renderUpcoming(b) : renderPast(b)}
-          </EnterItem>
+          </Enter>
         ))}
       </View>
     </Screen>
@@ -464,41 +435,6 @@ function StudentBookings({ userId }: { userId: string }) {
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: colors.background },
-  hero: {
-    backgroundColor: colors.brandDeep,
-    backgroundImage: heroGradient,
-    paddingBottom: radius.sheet + space.lg,
-  },
-  heroColumn: { ...ui.screen, paddingTop: 0, paddingBottom: 0, gap: space.md },
-  barRow: {
-    height: 60,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  back: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.pill,
-    backgroundColor: colors.onBrandFill,
-    borderWidth: 1,
-    borderColor: colors.onBrandBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  backGlyph: {
-    fontFamily: fonts.family,
-    fontSize: 22,
-    lineHeight: 26,
-    color: colors.onPrimary,
-    fontWeight: fonts.bold,
-  },
-  headline: {
-    ...type.display,
-    color: colors.onPrimary,
-    paddingHorizontal: space.xs,
-  },
   next: {
     minHeight: 72,
     paddingHorizontal: space.lg,
@@ -526,16 +462,6 @@ const styles = StyleSheet.create({
   nextChevron: { ...type.heading, color: colors.onBrandMuted },
   skeletonNextLabel: { width: 80, height: 12 },
   skeletonNextWhen: { width: 200, height: 18, marginTop: space.xs },
-  body: {
-    ...ui.screen,
-    marginTop: -radius.sheet,
-    paddingTop: space.xl,
-    paddingBottom: space.xxl,
-    gap: space.lg,
-    borderTopLeftRadius: radius.sheet,
-    borderTopRightRadius: radius.sheet,
-    backgroundColor: colors.background,
-  },
   list: { gap: space.md },
   panel: {
     gap: space.sm,

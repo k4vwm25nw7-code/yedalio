@@ -1,30 +1,13 @@
-import { Link } from 'expo-router';
-import { StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
 
-import { colors, fonts, radius, type, ui } from './theme';
+import { EmptyState } from './States';
 
 export function SignInPrompt({ message }: { message: string }) {
   return (
-    <View style={ui.screen}>
-      <Text style={ui.text}>{message}</Text>
-      <Link href="/login" style={styles.button}>
-        להתחברות
-      </Link>
-    </View>
+    <EmptyState
+      title={message}
+      hint="נשלח אליך קישור התחברות במייל, בלי סיסמה."
+      action={{ title: 'להתחברות', onPress: () => router.push('/login'), primary: true }}
+    />
   );
 }
-
-// A link styled like a primary Button.
-const styles = StyleSheet.create({
-  button: {
-    ...type.body,
-    fontWeight: fonts.bold,
-    color: colors.onPrimary,
-    backgroundColor: colors.primary,
-    borderRadius: radius.md,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    alignSelf: 'flex-start',
-    overflow: 'hidden',
-  },
-});

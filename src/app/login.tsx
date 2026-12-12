@@ -1,24 +1,39 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
-import { Text, View } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Field } from '@/components/Field';
+import { ScreenShell } from '@/components/ScreenShell';
+import { Banner, Section } from '@/components/Section';
+import { EmptyState, LoadingState } from '@/components/States';
 import { ui } from '@/components/theme';
 import { sendMagicLink } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 
 export default function Login() {
-  const { session } = useAuth();
+  const { session, loading } = useAuth();
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  if (loading) {
+    return (
+      <ScreenShell title="התחברות" subtitle="קישור למייל, בלי סיסמה">
+        <LoadingState label="טוענים" sections={1} />
+      </ScreenShell>
+    );
+  }
+
   if (session) {
     return (
-      <View style={ui.screen}>
-        <Text style={ui.text}>מחובר/ת כ-{session.user.email}</Text>
-      </View>
+      <ScreenShell title="התחברות" subtitle="כבר התחברת">
+        <EmptyState
+          title={`מחובר/ת כ-${session.user.email}`}
+          action={{ title: 'מציאת מורה', onPress: () => router.push('/') }}
+        />
+      </ScreenShell>
     );
   }
 
@@ -41,16 +56,16 @@ export default function Login() {
   }
 
   return (
-    <View style={ui.screen}>
-      <Text style={ui.title}>התחברות</Text>
+    <ScreenShell title="התחברות" subtitle="קישור למייל, בלי סיסמה">
       {sent ? (
-        <>
-          <Text style={ui.success}>שלחנו לך קישור התחברות למייל</Text>
-          <Text style={ui.muted}>פתחו את המייל ולחצו על הקישור כדי להתחבר. יש לפתוח את הקישור באותו דפדפן שבו ביקשתם אותו.</Text>
-        </>
+        <Section>
+          <Banner tone="success" message="שלחנו לך קישור התחברות למייל" />
+          <Text style={ui.muted}>
+            פתחו את המייל ולחצו על הקישור כדי להתחבר. יש לפתוח את הקישור באותו דפדפן שבו ביקשתם אותו.
+          </Text>
+        </Section>
       ) : (
-        <>
-          <Text style={ui.muted}>נשלח אליך קישור התחברות במייל. אין צורך בסיסמה.</Text>
+        <Section title="המייל שלך" hint="נשלח אליך קישור התחברות במייל. אין צורך בסיסמה.">
           <Field
             label="מייל"
             value={email}
@@ -59,12 +74,16 @@ export default function Login() {
             autoCapitalize="none"
             autoComplete="email"
             placeholder="name@example.com"
-            style={{ textAlign: 'left' }}
+            error={error ?? undefined}
+            style={styles.ltr}
           />
-          {error ? <Text style={ui.error}>{error}</Text> : null}
-          <Button title="שליחת קישור התחברות" onPress={submit} busy={busy} />
-        </>
+          <Button title="שליחת קישור התחברות" onPress={submit} busy={busy} block />
+        </Section>
       )}
-    </View>
+    </ScreenShell>
   );
 }
+
+const styles = StyleSheet.create({
+  ltr: { textAlign: 'left' },
+});

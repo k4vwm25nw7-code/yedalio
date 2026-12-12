@@ -1,11 +1,12 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import type { Booking } from '@/lib/api';
 import { ACTIVE_STATUSES, addDays, gridHours, jerusalemParts } from '@/lib/domain';
 import { formatShortDay, formatTime } from '@/lib/format';
 
 import { STATUS_COLOR } from './BookingCard';
-import { colors, fonts, radius, type } from './theme';
+import { PressableScale } from './PressableScale';
+import { colors, fonts, radius, shadow, space, type } from './theme';
 
 const SHORT_WEEKDAYS = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
 const HOUR_HEIGHT = 30;
@@ -39,14 +40,16 @@ export function WeekCalendar({ weekStart, today, bookings, onSelectDay }: Props)
       <View style={styles.row}>
         <View style={{ width: AXIS_WIDTH }} />
         {days.map((day, i) => (
-          <Pressable
+          <PressableScale
             key={day}
             accessibilityRole="button"
             onPress={() => onSelectDay(day)}
-            style={[styles.header, day === today && styles.today]}>
-            <Text style={styles.headerName}>{SHORT_WEEKDAYS[i]}</Text>
-            <Text style={styles.headerDate}>{formatShortDay(day)}</Text>
-          </Pressable>
+            style={styles.header}>
+            <Text style={[styles.headerName, day === today && styles.todayName]}>{SHORT_WEEKDAYS[i]}</Text>
+            <View style={[styles.headerDate, day === today && styles.today]}>
+              <Text style={[styles.headerDateText, day === today && styles.todayText]}>{formatShortDay(day)}</Text>
+            </View>
+          </PressableScale>
         ))}
       </View>
       <View style={styles.row}>
@@ -66,7 +69,7 @@ export function WeekCalendar({ weekStart, today, bookings, onSelectDay }: Props)
               .filter((l) => l.day === day)
               .map(({ booking: b, startMin, minutes }) => {
                 return (
-                  <Pressable
+                  <PressableScale
                     key={b.id}
                     accessibilityRole="button"
                     accessibilityLabel={`${formatTime(b.starts_at)} ${b.lesson_types?.name ?? ''}`}
@@ -82,7 +85,7 @@ export function WeekCalendar({ weekStart, today, bookings, onSelectDay }: Props)
                     <Text style={styles.blockText} numberOfLines={2}>
                       {formatTime(b.starts_at)}
                     </Text>
-                  </Pressable>
+                  </PressableScale>
                 );
               })}
           </View>
@@ -93,15 +96,25 @@ export function WeekCalendar({ weekStart, today, bookings, onSelectDay }: Props)
 }
 
 const styles = StyleSheet.create({
-  wrap: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, overflow: 'hidden' },
+  wrap: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.xl,
+    overflow: 'hidden',
+    backgroundColor: colors.background,
+    boxShadow: shadow.lifted,
+  },
   row: { flexDirection: 'row' },
-  header: { flex: 1, alignItems: 'center', paddingVertical: 6, backgroundColor: colors.surface },
-  today: { backgroundColor: colors.primaryTint },
+  header: { flex: 1, alignItems: 'center', gap: 2, paddingVertical: space.sm, backgroundColor: colors.surface },
   headerName: { ...type.caption, color: colors.muted },
-  headerDate: { ...type.caption, fontSize: 13, fontWeight: fonts.bold, color: colors.text },
+  todayName: { color: colors.primary, fontWeight: fonts.bold },
+  headerDate: { minWidth: 36, paddingHorizontal: 4, borderRadius: radius.pill, alignItems: 'center' },
+  headerDateText: { ...type.caption, fontSize: 12, fontWeight: fonts.bold, color: colors.text, fontVariant: ['tabular-nums'] },
+  today: { backgroundColor: colors.primary },
+  todayText: { color: colors.onPrimary },
   hour: { ...type.caption, height: HOUR_HEIGHT, fontSize: 11, color: colors.muted, textAlign: 'center' },
   column: { flex: 1, borderStartWidth: 1, borderColor: colors.border },
   cell: { height: HOUR_HEIGHT, borderTopWidth: 1, borderColor: colors.surface },
-  block: { position: 'absolute', left: 1, right: 1, borderRadius: 4, padding: 2 },
+  block: { position: 'absolute', left: 2, right: 2, borderRadius: radius.sm - 2, padding: 2, boxShadow: shadow.raised },
   blockText: { ...type.caption, fontSize: 10, lineHeight: 12, color: colors.onPrimary, fontWeight: fonts.bold },
 });

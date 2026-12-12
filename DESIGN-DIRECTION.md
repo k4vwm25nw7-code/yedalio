@@ -53,7 +53,7 @@ react-native-reanimated 4 + react-native-gesture-handler (both already installed
 - Browse (index): 1, 2, 3, 6, 8.
 - Tutor profile: 4, 5, 7, booking sheet.
 - Book / my bookings / dashboard / availability (phase 2): cards (3, 7), skeletons (6), enter stagger, success micro-celebration (sparkle burst + success haptic) on booking confirmed.
-- Global header: on browse and profile the screen's own hero replaces the AppHeader nav; nav moves to a compact top bar with a menu sheet (phase 2 decision with Gilad).
+- Global header: gone. Every screen draws its own hero (browse and profile their collapsing ones, the rest the compact `ScreenShell` hero) with the `NavMenu` button, whose sheet lists every destination for the viewer's role.
 
 ## Typography
 

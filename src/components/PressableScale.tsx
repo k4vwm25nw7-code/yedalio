@@ -6,9 +6,12 @@ import { press, PRESS_SCALE } from './motion';
 
 // Haptics are a bonus, never the only feedback: skipped on web (where the
 // Vibration API would buzz phones unexpectedly) and failures are ignored.
-export function haptic(kind: 'select' | 'impact' = 'select') {
+export function haptic(kind: 'select' | 'success' = 'select') {
   if (Platform.OS === 'web') return;
-  const done = kind === 'select' ? Haptics.selectionAsync() : Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  const done =
+    kind === 'select'
+      ? Haptics.selectionAsync()
+      : Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
   done.catch(() => {});
 }
 

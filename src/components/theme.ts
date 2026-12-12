@@ -53,8 +53,6 @@ export const avatarGradients: readonly (readonly [string, string])[] = [
 ];
 
 // CSS value for the web-only backgroundImage style; always set a backgroundColor fallback.
-export const gradient = `linear-gradient(135deg, ${colors.brandDeep}, ${colors.primary})`;
-
 // The hero stage: brand gradient with a soft amber glow away from the text
 // (top-left, the end side in RTL) and a violet bloom at the bottom.
 export const heroGradient = [
@@ -104,7 +102,6 @@ export const shadow = {
 
 export const ui = {
   screen: { padding: space.lg, gap: space.md, maxWidth: 640, width: '100%', alignSelf: 'center' },
-  title: { ...type.title, color: colors.text },
   heading: { ...type.heading, color: colors.text },
   text: { ...type.body, color: colors.text },
   muted: { ...type.small, color: colors.muted },
